@@ -1,0 +1,1210 @@
+/* ==========================================================
+   MODERN INDONESIAN QRIS PAYMENT & MODERN UI DESIGN SYSTEM
+   ========================================================== */
+
+/* --- ROOT VARIABLES EXTENSIONS --- */
+:root {
+  --qris-red: #cc1824;
+  --qris-red-dark: #a50f1a;
+  --emerald-primary: #0f4a2d;
+  --emerald-bright: #10b981;
+  --emerald-light: #ecfdf5;
+  --wa-green: #25d366;
+  --wa-green-dark: #128c7e;
+  --card-shadow-sm: 0 2px 8px -2px rgba(15, 74, 45, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --card-shadow-md: 0 10px 25px -5px rgba(15, 74, 45, 0.08), 0 4px 10px -3px rgba(0, 0, 0, 0.03);
+  --card-shadow-lg: 0 20px 35px -8px rgba(15, 74, 45, 0.12), 0 8px 16px -4px rgba(0, 0, 0, 0.04);
+}
+
+/* --- STORE STATUS BADGE IN TOPBAR --- */
+.store-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  border-radius: 9999px;
+  color: #065f46;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+.store-status-badge .live-dot {
+  width: 8px;
+  height: 8px;
+  background: #10b981;
+  border-radius: 50%;
+  position: relative;
+}
+.store-status-badge .live-dot::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid #10b981;
+  animation: ping-pulse 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+@keyframes ping-pulse {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+}
+
+/* --- QRIS TOPBAR QUICK BUTTON --- */
+.qris-header-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 13px;
+  background: linear-gradient(135deg, #fff 0%, #f7faf7 100%);
+  border: 1px solid #d3e4d7;
+  border-radius: 8px;
+  color: #174229;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.qris-header-chip:hover {
+  background: #edf7ef;
+  border-color: #10b981;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.15);
+}
+.qris-header-chip svg {
+  color: var(--qris-red);
+}
+
+/* --- PROMO TICKER RIBBON --- */
+.promo-ticker-ribbon {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 22px;
+  padding: 10px 18px;
+  background: linear-gradient(90deg, #0e3f26 0%, #155e39 50%, #0e3f26 100%);
+  border-radius: 12px;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 4px 16px rgba(14, 63, 38, 0.18);
+}
+.promo-ticker-ribbon .ticker-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.promo-ticker-ribbon .ticker-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  background: #ccf245;
+  color: #0d3820;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+}
+.promo-ticker-ribbon .ticker-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 7px;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+.promo-ticker-ribbon .ticker-cta:hover {
+  background: rgba(255, 255, 255, 0.3);
+  transform: scale(1.02);
+}
+
+/* --- HERO QRIS HIGHLIGHT CARD & BENEFIT STRIP --- */
+.hero-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 22px;
+}
+.hero-badge-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(21, 74, 45, 0.12);
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #174229;
+}
+.hero-badge-item.qris-highlight {
+  background: #fff;
+  border-color: #fca5a5;
+  color: #991b1b;
+  cursor: pointer;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.hero-badge-item.qris-highlight:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 14px rgba(204, 24, 36, 0.15);
+}
+.hero-badge-item svg {
+  color: var(--emerald-bright);
+}
+.hero-badge-item.qris-highlight svg {
+  color: var(--qris-red);
+}
+
+/* --- MODERN PRODUCT CARD INLINE STEPPER --- */
+.card-stepper-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #edf7ef;
+  border: 1px solid #a3d9b4;
+  border-radius: 8px;
+  padding: 2px 4px;
+}
+.card-stepper-control button {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 0;
+  background: #fff;
+  color: #0f4a2d;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    transform 0.15s;
+}
+.card-stepper-control button:hover {
+  background: #0f4a2d;
+  color: #fff;
+}
+.card-stepper-control button:active {
+  transform: scale(0.92);
+}
+.card-stepper-control span {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-weight: 800;
+  font-size: 13px;
+  min-width: 22px;
+  text-align: center;
+  color: #0f4a2d;
+}
+
+/* ==========================================================
+   OFFICIAL INDONESIAN QRIS CARD COMPONENT STYLES
+   ========================================================== */
+.modern-qris-container {
+  max-width: 480px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.modern-qris-container.compact {
+  max-width: 380px;
+}
+
+.qris-card-board {
+  background: #ffffff;
+  border-radius: 18px;
+  border: 1.5px solid #e2e8e3;
+  overflow: hidden;
+  box-shadow: var(--card-shadow-md);
+  position: relative;
+  transition:
+    box-shadow 0.3s ease,
+    border-color 0.3s ease;
+}
+.qris-card-board:hover {
+  box-shadow: var(--card-shadow-lg);
+  border-color: #cbd5e1;
+}
+
+/* QRIS Red Header */
+.qris-card-header {
+  background: linear-gradient(135deg, #cc1824 0%, #b2101b 100%);
+  padding: 14px 20px;
+  color: #ffffff;
+}
+.qris-brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.qris-logo-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.qris-badge-text {
+  font-family: 'Plus Jakarta Sans', 'Manrope', sans-serif;
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: -0.5px;
+  color: #ffffff;
+  line-height: 1;
+}
+.qris-meta-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.qris-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: #ffffff;
+}
+.qris-subtitle {
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+  color: rgba(255, 255, 255, 0.85);
+}
+.qris-gpn-tag {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+}
+.qris-gpn-tag .gpn-symbol {
+  color: #fbbf24;
+  font-size: 9px;
+}
+
+/* Merchant Info Box */
+.qris-merchant-box {
+  padding: 16px 20px 8px;
+  text-align: center;
+  border-bottom: 1px dashed #e5ebe4;
+}
+.merchant-title {
+  margin: 0;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 19px;
+  font-weight: 800;
+  color: #143522;
+  letter-spacing: -0.2px;
+}
+.merchant-nmid {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: #64748b;
+  font-family: monospace;
+}
+.merchant-nmid strong {
+  color: #334155;
+  letter-spacing: 0.5px;
+}
+
+/* QR Code Container Frame */
+.qris-code-frame {
+  padding: 18px 20px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.qris-code-wrapper {
+  position: relative;
+  display: inline-block;
+  padding: 10px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.04);
+}
+.qris-image-matrix {
+  display: block;
+  width: 250px;
+  height: 250px;
+  object-fit: contain;
+  border-radius: 4px;
+}
+.qris-center-badge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 40px;
+  height: 40px;
+  background: #cc1824;
+  border: 3px solid #ffffff;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+.qris-center-badge span {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 10px;
+  font-weight: 900;
+  color: #ffffff;
+  letter-spacing: -0.2px;
+}
+.qris-loading-skeleton {
+  width: 250px;
+  height: 250px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+.qris-pulse-icon {
+  animation: pulse-spin 2s ease-in-out infinite;
+}
+@keyframes pulse-spin {
+  0%,
+  100% {
+    transform: scale(0.9);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+}
+
+/* Dynamic Amount Block */
+.qris-amount-block {
+  margin: 0 16px 14px;
+  padding: 14px 16px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 12px;
+  text-align: center;
+}
+.amount-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: #166534;
+}
+.amount-label .order-pill {
+  padding: 2px 7px;
+  background: #dcfce7;
+  border-radius: 4px;
+  font-family: monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #15803d;
+}
+.amount-value-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 8px 0 6px;
+}
+.amount-digits {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 25px;
+  font-weight: 800;
+  color: #0f4a2d;
+  letter-spacing: -0.5px;
+}
+.copy-amount-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  background: #ffffff;
+  border: 1px solid #86efac;
+  border-radius: 6px;
+  color: #15803d;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.copy-amount-btn:hover {
+  background: #dcfce7;
+  border-color: #4ade80;
+}
+.copy-amount-btn.copied {
+  background: #15803d;
+  color: #ffffff;
+  border-color: #15803d;
+}
+.amount-tip {
+  display: block;
+  font-size: 10.5px;
+  color: #4b6a55;
+  line-height: 1.4;
+}
+
+/* Supported Channels Badges Footer */
+.qris-channels-footer {
+  padding: 12px 18px 16px;
+  background: #f8faf9;
+  border-top: 1px solid #eef2ef;
+  text-align: center;
+}
+.channels-title {
+  margin: 0 0 8px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #64748b;
+  letter-spacing: 0.3px;
+}
+.channels-badge-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.channel-pill {
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+}
+.channel-pill.bca {
+  color: #0060af;
+  border-color: #bfdbfe;
+}
+.channel-pill.mandiri {
+  color: #d97706;
+  border-color: #fde68a;
+}
+.channel-pill.bri {
+  color: #0284c7;
+  border-color: #bae6fd;
+}
+.channel-pill.bni {
+  color: #ea580c;
+  border-color: #fed7aa;
+}
+.channel-pill.gopay {
+  color: #00aa13;
+  border-color: #bbf7d0;
+}
+.channel-pill.ovo {
+  color: #4c2a86;
+  border-color: #ddd6fe;
+}
+.channel-pill.dana {
+  color: #118eea;
+  border-color: #bae6fd;
+}
+.channel-pill.shopeepay {
+  color: #ee4d2d;
+  border-color: #fecaca;
+}
+.channel-pill.linkaja {
+  color: #ed1c24;
+  border-color: #fecaca;
+}
+
+.qris-legal-text {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 9.5px;
+  color: #64748b;
+}
+.qris-legal-text svg {
+  color: #10b981;
+}
+
+/* Action Toolbar (Download & WhatsApp) */
+.qris-action-toolbar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.qris-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  border: 0;
+  transition: all 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.download-btn {
+  background: #ffffff;
+  border: 1.5px solid #d1d5db;
+  color: #1f2937;
+}
+.download-btn:hover:not(:disabled) {
+  background: #f3f4f6;
+  border-color: #9ca3af;
+  transform: translateY(-1px);
+}
+.whatsapp-btn {
+  background: linear-gradient(135deg, #25d366 0%, #128c7e 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(37, 211, 102, 0.25);
+}
+.whatsapp-btn:hover {
+  background: linear-gradient(135deg, #22bf5b 0%, #0f776b 100%);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(37, 211, 102, 0.35);
+}
+
+/* Proof Upload Section */
+.qris-proof-section {
+  padding: 16px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+}
+.proof-header strong {
+  display: block;
+  font-size: 13px;
+  color: #0f172a;
+}
+.proof-header p {
+  margin: 3px 0 12px;
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.4;
+}
+.proof-upload-box {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.proof-upload-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 16px;
+  background: #f8fafc;
+  border: 1.5px dashed #94a3b8;
+  border-radius: 8px;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.proof-upload-label:hover {
+  background: #f1f5f9;
+  border-color: #0f4a2d;
+  color: #0f4a2d;
+}
+.manual-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 14px;
+  background: #0f4a2d;
+  border: 0;
+  border-radius: 8px;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.18s;
+}
+.manual-confirm-btn:hover {
+  background: #195e3c;
+}
+.proof-preview-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+}
+.proof-preview-card img {
+  width: 52px;
+  height: 52px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid #86efac;
+}
+.proof-preview-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.proof-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #15803d;
+  font-size: 11px;
+  font-weight: 700;
+}
+.proof-preview-info small {
+  color: #64748b;
+  font-size: 10.5px;
+}
+.proof-error-msg {
+  margin: 6px 0 0;
+  color: #dc2626;
+  font-size: 11px;
+}
+
+/* Expandable Step-by-Step Payment Instructions */
+.qris-guide-accordion {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+  overflow: hidden;
+}
+.guide-toggle-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: #fafafa;
+  border: 0;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+.guide-toggle-btn:hover {
+  background: #f1f5f9;
+}
+.guide-toggle-btn > span:nth-child(2) {
+  flex: 1;
+  text-align: left;
+  margin-left: 8px;
+}
+.guide-chevron {
+  font-size: 10px;
+  color: #64748b;
+}
+.guide-content-panel {
+  padding: 14px 16px;
+  border-top: 1px solid #e2e8f0;
+}
+.guide-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.guide-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #f1f5f9;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.guide-tab.active {
+  background: #e6f4ea;
+  border-color: #86efac;
+  color: #0f4a2d;
+}
+.guide-steps-list ol {
+  margin: 0;
+  padding-left: 18px;
+  color: #475569;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.guide-steps-list li {
+  margin-bottom: 5px;
+}
+
+/* ==========================================================
+   ORDER CARD & TRACKING ENHANCEMENTS WITH QRIS
+   ========================================================== */
+.order-qris-highlight {
+  margin-top: 16px;
+  padding: 16px;
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 14px;
+}
+.order-qris-status-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  background: #fffbeb;
+  border: 1px solid #fef3c7;
+  border-radius: 10px;
+}
+.order-qris-status-banner .pulse-dot-wrap {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+}
+.order-qris-status-banner .pulse-dot {
+  display: block;
+  width: 10px;
+  height: 10px;
+  background: #f59e0b;
+  border-radius: 50%;
+}
+.order-qris-status-banner .pulse-ping {
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid #f59e0b;
+  animation: ping-pulse 1.8s infinite;
+}
+.order-qris-status-banner strong {
+  display: block;
+  font-size: 12px;
+  color: #92400e;
+}
+.order-qris-status-banner p {
+  margin: 2px 0 0;
+  font-size: 10.5px;
+  color: #b45309;
+}
+
+/* Stepper Status Timeline in Order Card */
+.order-status-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 16px 0 12px;
+  padding: 12px 14px;
+  background: #f8faf9;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+}
+.stepper-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #94a3b8;
+  position: relative;
+}
+.stepper-step.completed {
+  color: #0f4a2d;
+}
+.stepper-step.current {
+  color: #0284c7;
+}
+.stepper-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  color: #64748b;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  font-weight: 800;
+}
+.stepper-step.completed .stepper-dot {
+  background: #10b981;
+  color: #ffffff;
+}
+.stepper-step.current .stepper-dot {
+  background: #0284c7;
+  color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.2);
+}
+.stepper-line {
+  flex: 1;
+  height: 2px;
+  background: #e2e8f0;
+  margin: 0 6px;
+  margin-top: -14px;
+}
+.stepper-line.completed {
+  background: #10b981;
+}
+
+/* Payment Proof Admin Preview */
+.admin-payment-proof-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 6px 12px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  color: #1e40af;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.admin-payment-proof-badge:hover {
+  background: #dbeafe;
+}
+
+/* ==========================================================
+   CHECKOUT MODAL PAYMENT METHOD CARD ENHANCEMENTS
+   ========================================================== */
+.payment-card.qris-card-select {
+  border-width: 1.5px;
+  position: relative;
+  overflow: hidden;
+}
+.payment-card.qris-card-select.chosen {
+  border-color: #10b981;
+  background: #f0fdf4;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.12);
+}
+.qris-recommend-badge {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  background: #ccf245;
+  color: #0f3925;
+  border-radius: 4px;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+}
+.payment-card .qris-preview-link {
+  grid-column: 2;
+  margin-top: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #047857;
+  text-decoration: underline;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+.payment-card .qris-preview-link:hover {
+  color: #065f46;
+}
+
+/* Checkout Free Shipping Progress in Cart Drawer */
+.cart-shipping-meter {
+  padding: 12px 16px;
+  background: #f0fdf4;
+  border: 1px solid #dcfce7;
+  border-radius: 10px;
+  margin-bottom: 14px;
+}
+.meter-text {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  color: #166534;
+  margin-bottom: 6px;
+}
+.meter-bar-track {
+  height: 6px;
+  background: #dcfce7;
+  border-radius: 9999px;
+  overflow: hidden;
+}
+.meter-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #10b981, #059669);
+  border-radius: 9999px;
+  transition: width 0.3s ease;
+}
+
+/* ==========================================================
+   MOBILE BOTTOM NAVIGATION BAR
+   ========================================================== */
+.mobile-bottom-nav {
+  display: none;
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 62px;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(18px);
+  border-top: 1px solid #e2e8f0;
+  z-index: 30;
+  padding: 0 8px;
+}
+.mobile-bottom-nav .mobile-nav-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  background: transparent;
+  border: 0;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  position: relative;
+  transition: color 0.18s ease;
+}
+.mobile-bottom-nav .mobile-nav-item.active {
+  color: #0f4a2d;
+}
+.mobile-bottom-nav .mobile-nav-item.active svg {
+  transform: translateY(-1px);
+}
+.mobile-bottom-nav .mobile-nav-dot {
+  position: absolute;
+  top: 8px;
+  right: 28%;
+  width: 6px;
+  height: 6px;
+  background: #f59e0b;
+  border-radius: 50%;
+}
+
+@media (max-width: 768px) {
+  .mobile-bottom-nav {
+    display: flex;
+  }
+  .main-content {
+    padding-bottom: 84px !important;
+  }
+  .main-nav {
+    display: none !important;
+  }
+  .qris-action-toolbar {
+    grid-template-columns: 1fr;
+  }
+  .promo-ticker-ribbon {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* ==========================================================
+   QRIS MODAL STYLES
+   ========================================================== */
+.qris-modal-box {
+  max-width: 520px;
+  width: 95%;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 24px;
+}
+.qris-modal-desc {
+  margin: 0 0 16px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ==========================================================
+   DARK THEME OVERRIDES FOR QRIS
+   ========================================================== */
+.app-shell[data-theme='dark'] .store-status-badge {
+  background: rgba(16, 185, 129, 0.15);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+.app-shell[data-theme='dark'] .qris-header-chip {
+  background: #18281e;
+  border-color: #2e4434;
+  color: #d1fae5;
+}
+.app-shell[data-theme='dark'] .qris-header-chip:hover {
+  background: #203628;
+  border-color: #10b981;
+}
+.app-shell[data-theme='dark'] .hero-badge-item {
+  background: rgba(22, 38, 28, 0.85);
+  border-color: #2d4534;
+  color: #e2ece4;
+}
+.app-shell[data-theme='dark'] .hero-badge-item.qris-highlight {
+  background: #231618;
+  border-color: #7f1d1d;
+  color: #fca5a5;
+}
+.app-shell[data-theme='dark'] .card-stepper-control {
+  background: #1b2f22;
+  border-color: #2d4f37;
+}
+.app-shell[data-theme='dark'] .card-stepper-control button {
+  background: #112017;
+  color: #a7f3d0;
+}
+.app-shell[data-theme='dark'] .card-stepper-control button:hover {
+  background: #10b981;
+  color: #0f3925;
+}
+.app-shell[data-theme='dark'] .card-stepper-control span {
+  color: #ecfdf5;
+}
+.app-shell[data-theme='dark'] .qris-card-board {
+  background: #132018;
+  border-color: #25392b;
+}
+.app-shell[data-theme='dark'] .merchant-title {
+  color: #f1f5f9;
+}
+.app-shell[data-theme='dark'] .merchant-nmid {
+  color: #94a3b8;
+}
+.app-shell[data-theme='dark'] .merchant-nmid strong {
+  color: #cbd5e1;
+}
+.app-shell[data-theme='dark'] .qris-code-wrapper {
+  background: #ffffff;
+  border-color: #334155;
+}
+.app-shell[data-theme='dark'] .qris-amount-block {
+  background: #0f2719;
+  border-color: #1b4d30;
+}
+.app-shell[data-theme='dark'] .amount-digits {
+  color: #86efac;
+}
+.app-shell[data-theme='dark'] .amount-label {
+  color: #4ade80;
+}
+.app-shell[data-theme='dark'] .copy-amount-btn {
+  background: #133320;
+  border-color: #23653b;
+  color: #86efac;
+}
+.app-shell[data-theme='dark'] .qris-channels-footer {
+  background: #0f1912;
+  border-color: #1e3023;
+}
+.app-shell[data-theme='dark'] .channel-pill {
+  background: #1a291f;
+}
+.app-shell[data-theme='dark'] .download-btn {
+  background: #1c2b20;
+  border-color: #2f4434;
+  color: #e2e8f0;
+}
+.app-shell[data-theme='dark'] .qris-proof-section,
+.app-shell[data-theme='dark'] .qris-guide-accordion {
+  background: #142219;
+  border-color: #283c2e;
+}
+.app-shell[data-theme='dark'] .guide-toggle-btn {
+  background: #18281e;
+  color: #e2e8f0;
+}
+.app-shell[data-theme='dark'] .guide-content-panel {
+  border-color: #283c2e;
+}
+.app-shell[data-theme='dark'] .guide-tab {
+  background: #18281e;
+  color: #94a3b8;
+}
+.app-shell[data-theme='dark'] .guide-tab.active {
+  background: #133320;
+  border-color: #23653b;
+  color: #86efac;
+}
+.app-shell[data-theme='dark'] .guide-steps-list ol {
+  color: #cbd5e1;
+}
+.app-shell[data-theme='dark'] .proof-header strong {
+  color: #f1f5f9;
+}
+.app-shell[data-theme='dark'] .proof-header p {
+  color: #94a3b8;
+}
+.app-shell[data-theme='dark'] .proof-upload-label {
+  background: #18281e;
+  border-color: #3b5341;
+  color: #cbd5e1;
+}
+.app-shell[data-theme='dark'] .order-qris-highlight {
+  background: #132018;
+  border-color: #283c2e;
+}
+.app-shell[data-theme='dark'] .order-qris-status-banner {
+  background: #2b1f09;
+  border-color: #45320d;
+}
+.app-shell[data-theme='dark'] .order-qris-status-banner strong {
+  color: #fde68a;
+}
+.app-shell[data-theme='dark'] .order-qris-status-banner p {
+  color: #fef3c7;
+}
+.app-shell[data-theme='dark'] .order-status-stepper {
+  background: #142219;
+  border-color: #25392b;
+}
+.app-shell[data-theme='dark'] .mobile-bottom-nav {
+  background: rgba(13, 21, 16, 0.95);
+  border-color: #223527;
+}
+.app-shell[data-theme='dark'] .mobile-bottom-nav .mobile-nav-item {
+  color: #94a3b8;
+}
+.app-shell[data-theme='dark'] .mobile-bottom-nav .mobile-nav-item.active {
+  color: #34d399;
+}

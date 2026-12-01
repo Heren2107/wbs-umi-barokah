@@ -1,0 +1,404 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  HelpCircle,
+  ImagePlus,
+  MessageCircle,
+  QrCode,
+  ShieldCheck,
+  Smartphone,
+  Wallet,
+} from 'lucide-react';
+import {
+  buildWhatsAppConfirmationUrl,
+  downloadQrisImage,
+  generateQrisDataUrl,
+  generateQrisPayload,
+} from '../utils/qris';
+
+interface QrisCardProps {
+  orderId?: string;
+  total?: number;
+  customerName?: string;
+  customImage?: string;
+  merchantName?: string;
+  adminPhone?: string;
+  compact?: boolean;
+  onPaymentProofUpload?: (proofUrl: string) => void;
+  onPaymentConfirmed?: () => void;
+  existingProof?: string;
+}
+
+export function QrisCard({
+  orderId,
+  total,
+  customerName = 'Pelanggan',
+  customImage = '',
+  merchantName = 'UMI BAROKAH SHOP',
+  adminPhone = '081234567890',
+  compact = false,
+  onPaymentProofUpload,
+  onPaymentConfirmed,
+  existingProof,
+}: QrisCardProps) {
+  const [generatedQr, setGeneratedQr] = useState<string>('');
+  const [copied, setCopied] = useState(false);
+  const [activeTab, setActiveTab] = useState<'ewallet' | 'm能力' | 'guide'>('ewallet');
+  const [uploadingProof, setUploadingProof] = useState(false);
+  const [proofError, setProofError] = useState('');
+  const [showFullGuide, setShowFullGuide] = useState(false);
+  const nmid = 'ID1020268899210';
+
+  // Generate dynamic QR code if custom image not provided
+  useEffect(() => {
+    let isCancelled = false;
+    async function loadQr() {
+      try {
+        const payload = generateQrisPayload({
+          merchantName,
+          nmid,
+          amount: total,
+          orderId,
+        });
+        const url = await generateQrisDataUrl(payload);
+        if (!isCancelled) {
+          setGeneratedQr(url);
+        }
+      } catch (err) {
+        console.error('Failed to generate QRIS code:', err);
+      }
+    }
+    loadQr();
+    return () => {
+      isCancelled = true;
+    };
+  }, [total, orderId, merchantName]);
+
+  const activeQrImage = customImage || generatedQr;
+
+  const formattedMoney = total
+    ? new Intl.NumberFormat('id-ID', {
+        style: 'currency',
+        currency: 'IDR',
+        maximumFractionDigits: 0,
+      }).format(total)
+    : null;
+
+  function copyNominal() {
+    if (!total) return;
+    navigator.clipboard.writeText(String(Math.round(total)));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2200);
+  }
+
+  async function handleDownload() {
+    if (!activeQrImage) return;
+    await downloadQrisImage({
+      qrDataUrl: activeQrImage,
+      merchantName,
+      nmid,
+      amount: total,
+      orderId,
+    });
+  }
+
+  async function handleProofFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setProofError('');
+
+    if (!file.type.startsWith('image/')) {
+      setProofError('Pilih file gambar bukti transfer.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setProofError('Ukuran file maksimal 10 MB.');
+      return;
+    }
+
+    setUploadingProof(true);
+    let bitmap: ImageBitmap | undefined;
+    try {
+      bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Canvas unavailable');
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+
+      if (onPaymentProofUpload) {
+        onPaymentProofUpload(dataUrl);
+      }
+    } catch {
+      setProofError('Gagal memproses gambar bukti bayar. Coba file lain.');
+    } finally {
+      bitmap?.close();
+      setUploadingProof(false);
+      event.target.value = '';
+    }
+  }
+
+  const waUrl =
+    total && orderId
+      ? buildWhatsAppConfirmationUrl({
+          phone: adminPhone,
+          orderId,
+          customerName,
+          total,
+        })
+      : `https://wa.me/62${adminPhone.replace(/\D/g, '').replace(/^0/, '')}?text=${encodeURIComponent(
+          'Halo Admin Umi Barokah Shop, saya ingin konfirmasi pembayaran pesanan.',
+        )}`;
+
+  return (
+    <div className={`modern-qris-container ${compact ? 'compact' : ''}`}>
+      {/* Official Standar QRIS Display Board */}
+      <div className="qris-card-board">
+        {/* Official Indonesian QRIS Red Header */}
+        <div className="qris-card-header">
+          <div className="qris-brand-row">
+            <div className="qris-logo-group">
+              <span className="qris-badge-text">QRIS</span>
+              <div className="qris-meta-text">
+                <span className="qris-title">PEMBAYARAN DIGITAL</span>
+                <span className="qris-subtitle">STANDAR PEMBAYARAN NASIONAL</span>
+              </div>
+            </div>
+            <div className="qris-gpn-tag">
+              <span className="gpn-symbol">▲</span>
+              <span>GPN</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Merchant Identification */}
+        <div className="qris-merchant-box">
+          <h3 className="merchant-title">{merchantName}</h3>
+          <p className="merchant-nmid">
+            <span>NMID:</span> <strong>{nmid}</strong> <span>· A01</span>
+          </p>
+        </div>
+
+        {/* QR Code Container */}
+        <div className="qris-code-frame">
+          {activeQrImage ? (
+            <div className="qris-code-wrapper">
+              <img
+                src={activeQrImage}
+                alt={`Kode QRIS ${merchantName}`}
+                className="qris-image-matrix"
+              />
+              <div className="qris-center-badge" title="QRIS Standar ASPI">
+                <span>QRIS</span>
+              </div>
+            </div>
+          ) : (
+            <div className="qris-loading-skeleton">
+              <QrCode size={48} className="qris-pulse-icon" />
+              <span>Memuat kode QRIS...</span>
+            </div>
+          )}
+        </div>
+
+        {/* Dynamic Nominal Block if specified */}
+        {formattedMoney && (
+          <div className="qris-amount-block">
+            <div className="amount-label">
+              <span>TOTAL HARUS DIBAYAR</span>
+              {orderId && <span className="order-pill">#{orderId}</span>}
+            </div>
+            <div className="amount-value-row">
+              <strong className="amount-digits">{formattedMoney}</strong>
+              <button
+                type="button"
+                className={`copy-amount-btn ${copied ? 'copied' : ''}`}
+                onClick={copyNominal}
+                title="Salin nominal untuk ditempel di aplikasi bank"
+              >
+                {copied ? <Check size={14} /> : <Copy size={14} />}
+                <span>{copied ? 'Tersalin!' : 'Salin'}</span>
+              </button>
+            </div>
+            <small className="amount-tip">
+              *Pastikan nominal transfer sesuai angka di atas agar pesanan otomatis terverifikasi.
+            </small>
+          </div>
+        )}
+
+        {/* Supported Channels Logo Strip */}
+        <div className="qris-channels-footer">
+          <p className="channels-title">Menerima Pembayaran dari Semua Aplikasi:</p>
+          <div className="channels-badge-grid">
+            <span className="channel-pill bca">BCA</span>
+            <span className="channel-pill mandiri">Mandiri</span>
+            <span className="channel-pill bri">BRImo</span>
+            <span className="channel-pill bni">BNI</span>
+            <span className="channel-pill gopay">GoPay</span>
+            <span className="channel-pill ovo">OVO</span>
+            <span className="channel-pill dana">DANA</span>
+            <span className="channel-pill shopeepay">ShopeePay</span>
+            <span className="channel-pill linkaja">LinkAja</span>
+          </div>
+          <div className="qris-legal-text">
+            <ShieldCheck size={13} />
+            <span>Terhubung ke seluruh penyedia jasa pembayaran berizin Bank Indonesia</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Action Buttons Toolbar */}
+      <div className="qris-action-toolbar">
+        <button
+          type="button"
+          className="qris-action-btn download-btn"
+          onClick={handleDownload}
+          disabled={!activeQrImage}
+        >
+          <Download size={16} />
+          <span>Unduh Kode QR</span>
+        </button>
+
+        <a href={waUrl} target="_blank" rel="noreferrer" className="qris-action-btn whatsapp-btn">
+          <MessageCircle size={16} />
+          <span>Konfirmasi ke WhatsApp</span>
+          <ExternalLink size={12} />
+        </a>
+      </div>
+
+      {/* Payment Proof Upload Section (if callback provided) */}
+      {onPaymentProofUpload && (
+        <div className="qris-proof-section">
+          <div className="proof-header">
+            <div>
+              <strong>Sudah Bayar? Unggah Bukti Transfer</strong>
+              <p>Kirim tangkapan layar struk m-Banking atau E-Wallet untuk konfirmasi instan.</p>
+            </div>
+          </div>
+
+          {existingProof ? (
+            <div className="proof-preview-card">
+              <img src={existingProof} alt="Bukti pembayaran" />
+              <div className="proof-preview-info">
+                <span className="proof-status-pill">
+                  <Check size={13} /> Bukti Terkirim
+                </span>
+                <small>Admin sedang meninjau pembayaran Anda.</small>
+              </div>
+            </div>
+          ) : (
+            <div className="proof-upload-box">
+              <label className="proof-upload-label">
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="visually-hidden"
+                  onChange={handleProofFile}
+                  disabled={uploadingProof}
+                />
+                <ImagePlus size={18} />
+                <span>{uploadingProof ? 'Mengunggah...' : 'Pilih Foto / Screenshot Bukti'}</span>
+              </label>
+
+              {onPaymentConfirmed && (
+                <button type="button" className="manual-confirm-btn" onClick={onPaymentConfirmed}>
+                  <Check size={14} /> Saya Sudah Transfer
+                </button>
+              )}
+            </div>
+          )}
+
+          {proofError && <p className="proof-error-msg">{proofError}</p>}
+        </div>
+      )}
+
+      {/* Expandable Step-by-Step Payment Instructions */}
+      <div className="qris-guide-accordion">
+        <button
+          type="button"
+          className="guide-toggle-btn"
+          onClick={() => setShowFullGuide(!showFullGuide)}
+        >
+          <HelpCircle size={15} />
+          <span>Cara Mudah Bayar Menggunakan QRIS</span>
+          <span className="guide-chevron">{showFullGuide ? '▲' : '▼'}</span>
+        </button>
+
+        {showFullGuide && (
+          <div className="guide-content-panel">
+            <div className="guide-tabs">
+              <button
+                type="button"
+                className={`guide-tab ${activeTab === 'ewallet' ? 'active' : ''}`}
+                onClick={() => setActiveTab('ewallet')}
+              >
+                <Wallet size={14} />
+                <span>GoPay / OVO / DANA / ShopeePay</span>
+              </button>
+              <button
+                type="button"
+                className={`guide-tab ${activeTab === 'm能力' ? 'active' : ''}`}
+                onClick={() => setActiveTab('m能力')}
+              >
+                <Smartphone size={14} />
+                <span>BCA / Mandiri / BRI / BNI</span>
+              </button>
+            </div>
+
+            <div className="guide-steps-list">
+              {activeTab === 'ewallet' ? (
+                <ol>
+                  <li>Buka aplikasi GoPay, OVO, DANA, atau ShopeePay di smartphone Anda.</li>
+                  <li>
+                    Pilih menu <strong>Bayar</strong> atau <strong>Scan QR</strong> di halaman
+                    utama.
+                  </li>
+                  <li>
+                    Arahkan kamera ke kode QRIS di atas, atau ketuk ikon <strong>Galeri</strong>{' '}
+                    jika Anda sudah mengunduh kodenya.
+                  </li>
+                  <li>
+                    Periksa nama toko tertulis <strong>{merchantName}</strong>.
+                  </li>
+                  <li>
+                    Pastikan nominal pembayaran{' '}
+                    <strong>{formattedMoney || 'sesuai pesanan'}</strong>.
+                  </li>
+                  <li>Konfirmasi pembayaran dan masukkan PIN transaksi Anda. Selesai!</li>
+                </ol>
+              ) : (
+                <ol>
+                  <li>
+                    Buka aplikasi Mobile Banking (BCA Mobile, Livin' Mandiri, BRImo, atau Wondr
+                    BNI).
+                  </li>
+                  <li>
+                    Ketuk tombol <strong>QRIS</strong> atau menu <strong>Pindai QR</strong> di layar
+                    beranda.
+                  </li>
+                  <li>Scan langsung kode QRIS di atas atau upload dari galeri ponsel Anda.</li>
+                  <li>
+                    Pastikan nama merchant adalah <strong>{merchantName}</strong>.
+                  </li>
+                  <li>
+                    Masukkan nominal pembayaran{' '}
+                    <strong>{formattedMoney || 'sesuai pesanan'}</strong>.
+                  </li>
+                  <li>
+                    Masukkan PIN Mobile Banking Anda. Simpan bukti transfer untuk dikonfirmasi.
+                  </li>
+                </ol>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+export default QrisCard;
