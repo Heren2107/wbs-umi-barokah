@@ -1499,7 +1499,7 @@ function App() {
                 <p className="eyebrow">
                   <span className="eyebrow-dot" /> TOKO HARIAN ANDALAN KELUARGA
                 </p>
-                <h1>Umi Barokah Shop</h1>
+                <h1>Salman Barokah Shop</h1>
                 <p className="welcome-subtitle">
                   Belanja kebutuhan harian, lebih mudah dari rumah.
                 </p>
