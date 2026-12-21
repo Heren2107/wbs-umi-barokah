@@ -145,8 +145,8 @@ export function QrisCard({
       event.target.value = '';
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setProofError('Ukuran file maksimal 10 MB.');
+    if (file.size > 2 * 1024 * 1024) {
+      setProofError('Ukuran file maksimal 2 MB.');
       event.target.value = '';
       return;
     }

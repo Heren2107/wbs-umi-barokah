@@ -4,6 +4,7 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAuthHandler } from './auth.mjs';
 import { initializeAuthDatabase } from './auth-sqlite.mjs';
+import { createStoreHandler } from './store-api.mjs';
 
 process.env.NODE_ENV ??= 'production';
 
@@ -11,7 +12,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const distRoot = resolve(root, 'dist');
 const databasePath = resolve(process.env.DB_PATH ?? 'data/umi-barokah.sqlite');
 await mkdir(dirname(databasePath), { recursive: true });
-const authHandler = createAuthHandler(await initializeAuthDatabase(databasePath));
+const authContext = await initializeAuthDatabase(databasePath);
+const authHandler = createAuthHandler(authContext);
+const storeHandler = createStoreHandler({ database: authContext.database });
 const contentTypes = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
@@ -27,6 +30,10 @@ const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
+  if (pathname.startsWith('/api/store/')) {
+    await storeHandler(request, response);
+    return;
+  }
   if (pathname.startsWith('/api/')) {
     await authHandler(request, response);
     return;

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.mjs';
+import { seedStoreData, sqliteStoreSchemaSql } from './db-schema.mjs';
 
 export async function initializeAuthDatabase(databasePath) {
   const database = new DatabaseSync(databasePath);
@@ -38,6 +39,8 @@ export async function initializeAuthDatabase(databasePath) {
   database.exec(
     'CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(email COLLATE NOCASE)',
   );
+  database.exec(sqliteStoreSchemaSql);
+  await seedStoreData(database);
 
   const configuredStaff = [
     {

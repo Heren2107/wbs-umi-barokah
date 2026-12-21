@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { Pool } from '@neondatabase/serverless';
 import { createAuthHandler, hashPassword } from './auth.mjs';
+import { postgresStoreStatements, seedStoreData } from './db-schema.mjs';
 
 function postgresParameters(query) {
   let index = 0;
@@ -18,8 +19,11 @@ function createNeonDatabase(pool) {
       return result.rows;
     },
     async run(query, ...parameters) {
-      const insertUser = /^\s*INSERT\s+INTO\s+users\b/i.test(query);
-      const sql = postgresParameters(query) + (insertUser ? ' RETURNING id' : '');
+      const insertReturningId =
+        /^\s*INSERT\s+INTO\s+(users|categories|stock_histories|carts|cart_items|order_items|payments|order_status_histories|audit_logs)\b/i.test(
+          query,
+        );
+      const sql = postgresParameters(query) + (insertReturningId ? ' RETURNING id' : '');
       const result = await pool.query(sql, parameters);
       return {
         lastInsertRowid: result.rows[0]?.id,
@@ -113,32 +117,39 @@ export async function initializeNeonAuthDatabase(pool) {
     'CREATE UNIQUE INDEX IF NOT EXISTS users_login_id_lower_unique ON users (lower(login_id))',
     `CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_unique ON users (lower(email))
        WHERE email IS NOT NULL`,
+    ...postgresStoreStatements,
   ]) {
     await pool.query(statement);
   }
 
   const database = createNeonDatabase(pool);
+  await seedStoreData(database);
   await provisionStaff(database);
   const dummyPasswordHash = await hashPassword(randomBytes(32).toString('hex'));
   return { database, dummyPasswordHash };
 }
 
-let handlerPromise;
+let neonRuntimePromise;
+
+export async function getNeonRuntime() {
+  const connectionString = process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
+  if (!connectionString) throw new Error('Vercel environment variable DATABASE_URL is required.');
+
+  if (!neonRuntimePromise) {
+    const pool = new Pool({ connectionString, max: 1 });
+    neonRuntimePromise = initializeNeonAuthDatabase(pool).then((runtime) => ({
+      ...runtime,
+      authHandler: createAuthHandler(runtime),
+      pool,
+    }));
+  }
+  return neonRuntimePromise;
+}
 
 export default async function handleNeonAuthRequest(request, response) {
   try {
-    const connectionString = process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
-    if (!connectionString) throw new Error('Vercel environment variable DATABASE_URL is required.');
-
-    if (!handlerPromise) {
-      const pool = new Pool({ connectionString, max: 1 });
-      handlerPromise = initializeNeonAuthDatabase(pool).then((database) => ({
-        handler: createAuthHandler(database),
-        pool,
-      }));
-    }
-    const { handler } = await handlerPromise;
-    await handler(request, response);
+    const { authHandler } = await getNeonRuntime();
+    await authHandler(request, response);
   } catch (error) {
     console.error('Auth database initialization failed:', error);
     response.writeHead(503, {

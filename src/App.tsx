@@ -107,6 +107,15 @@ interface Order {
   paymentRejectionReason?: string;
   paymentDeadlineAt?: string;
   paymentVerifiedAt?: string;
+  paymentStatus?: string;
+  paidAt?: string;
+  note?: string;
+  statusHistory?: Array<{
+    fromStatus?: string;
+    toStatus: string;
+    reason?: string;
+    createdAt?: string;
+  }>;
   createdAt: string;
 }
 
@@ -231,7 +240,7 @@ const money = (amount: number) =>
     maximumFractionDigits: 0,
   }).format(amount);
 const productsPerPage = 12;
-const paymentDeadlineDuration = 60 * 60 * 1000;
+const paymentDeadlineDuration = 24 * 60 * 60 * 1000;
 
 function getPaymentDeadline(order: Order): number {
   return order.paymentDeadlineAt
@@ -309,28 +318,12 @@ function App() {
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [authConfirmPassword, setAuthConfirmPassword] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadData('umi-theme', 'light'));
-  const [products, setProducts] = useState<Product[]>(() =>
-    loadData<
-      Array<
-        Omit<Product, 'description' | 'isActive'> &
-          Partial<Pick<Product, 'description' | 'isActive'>>
-      >
-    >('umi-products', startingProducts).map((product) => ({
-      ...product,
-      description:
-        typeof product.description === 'string' && product.description
-          ? product.description
-          : (startingProducts.find((starter) => starter.id === product.id)?.description ?? ''),
-      isActive: typeof product.isActive === 'boolean' ? product.isActive : true,
-    })),
-  );
-  const [orders, setOrders] = useState<Order[]>(() =>
-    loadData<Order[]>('umi-orders', []).map((order) =>
-      order.service === 'Diantar manual' ? { ...order, total: order.subtotal } : order,
-    ),
-  );
-  const [qrisImage, setQrisImage] = useState<string>(() => loadData('umi-qris-image', ''));
+  const [products, setProducts] = useState<Product[]>(startingProducts);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [qrisImage, setQrisImage] = useState<string>('');
+  const [storeReady, setStoreReady] = useState(false);
   const [cart, setCart] = useState<Record<string, number>>({});
+  const cartLoadedRef = useRef(false);
   const [pendingPurchase, setPendingPurchase] = useState<{
     productId: string;
     quantity: number;
@@ -363,12 +356,8 @@ function App() {
   const [service, setService] = useState('Ambil di toko');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryAddressOpen, setDeliveryAddressOpen] = useState(false);
-  const [adminPhone, setAdminPhone] = useState<string>(() =>
-    loadData('umi-admin-phone', '081234567890'),
-  );
-  const [merchantName, setMerchantName] = useState<string>(() =>
-    loadData('umi-merchant-name', 'UMMI BAROKAH SHOP'),
-  );
+  const [adminPhone, setAdminPhone] = useState<string>('081234567890');
+  const [merchantName, setMerchantName] = useState<string>('UMMI BAROKAH SHOP');
   const [qrisModalOpen, setQrisModalOpen] = useState(false);
   const [payment, setPayment] = useState<PaymentMethod>('Tunai');
   const [qrisUploadError, setQrisUploadError] = useState('');
@@ -474,65 +463,63 @@ function App() {
     return () => document.removeEventListener('keydown', focusProductSearch);
   }, []);
 
-  useEffect(() => localStorage.setItem('umi-products', JSON.stringify(products)), [products]);
-  useEffect(() => localStorage.setItem('umi-orders', JSON.stringify(orders)), [orders]);
-  useEffect(() => {
-    function cancelExpiredPayments() {
-      const expiredOrders = orders.filter(
-        (order) =>
-          isUnpaidQrisOrder(order) &&
-          getPaymentDeadline(order) <= Date.now() &&
-          !cancelledOrderIds.current.has(order.id),
-      );
-      if (expiredOrders.length === 0) return;
-
-      const expiredOrderIds = new Set(expiredOrders.map((order) => order.id));
-      for (const order of expiredOrders) cancelledOrderIds.current.add(order.id);
-
-      setOrders((current) =>
-        current.map((order) =>
-          expiredOrderIds.has(order.id) && isUnpaidQrisOrder(order)
-            ? { ...order, status: 'Dibatalkan' }
-            : order,
-        ),
-      );
-      setProducts((current) =>
-        current.map((product) => {
-          const restockedQuantity = expiredOrders.reduce(
-            (total, order) =>
-              total +
-              order.items
-                .filter((item) => item.productId === product.id)
-                .reduce((quantity, item) => quantity + item.quantity, 0),
-            0,
-          );
-          return restockedQuantity
-            ? { ...product, stock: product.stock + restockedQuantity }
-            : product;
-        }),
-      );
-      flash(
-        expiredOrders.length === 1
-          ? `Waktu pembayaran pesanan ${expiredOrders[0].id} habis. Pesanan dibatalkan dan stok dikembalikan.`
-          : `${expiredOrders.length} pesanan QRIS dibatalkan karena batas pembayaran habis. Stok dikembalikan.`,
-      );
+  async function refreshStore(syncCart = false) {
+    try {
+      const response = await fetch('/api/store/bootstrap');
+      if (!response.ok) return;
+      const data = await response.json();
+      if (Array.isArray(data.products)) setProducts(data.products);
+      if (Array.isArray(data.orders)) setOrders(data.orders);
+      if (data.settings) {
+        setQrisImage(data.settings.qrisImage ?? '');
+        if (data.settings.adminPhone) setAdminPhone(data.settings.adminPhone);
+        if (data.settings.merchantName) setMerchantName(data.settings.merchantName);
+      }
+      if (syncCart && data.cart && typeof data.cart === 'object') {
+        setCart(data.cart);
+        cartLoadedRef.current = true;
+      }
+      setStoreReady(true);
+    } catch {
+      // ignore transient poll failures
     }
+  }
 
-    cancelExpiredPayments();
+  useEffect(() => {
+    if (!authReady) return;
+    cartLoadedRef.current = false;
+    void refreshStore(true);
+    const timerId = window.setInterval(() => {
+      void refreshStore(false);
+    }, 15000);
+    return () => window.clearInterval(timerId);
+  }, [authReady, user?.id]);
+
+  useEffect(() => {
+    if (!storeReady || !cartLoadedRef.current || user?.role !== 'customer') return;
+    const timerId = window.setTimeout(() => {
+      void fetch('/api/store/cart', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cart }),
+      });
+    }, 250);
+    return () => window.clearTimeout(timerId);
+  }, [cart, storeReady, user?.role]);
+
+  useEffect(() => {
     if (!orders.some(isUnpaidQrisOrder)) return;
-    const timerId = window.setInterval(cancelExpiredPayments, 1000);
+    const timerId = window.setInterval(() => {
+      const hasExpired = orders.some(
+        (order) => isUnpaidQrisOrder(order) && getPaymentDeadline(order) <= Date.now(),
+      );
+      if (hasExpired) {
+        void refreshStore(false);
+      }
+    }, 5000);
     return () => window.clearInterval(timerId);
   }, [orders]);
-  useEffect(() => localStorage.setItem('umi-qris-image', JSON.stringify(qrisImage)), [qrisImage]);
   useEffect(() => localStorage.setItem('umi-theme', JSON.stringify(theme)), [theme]);
-  useEffect(
-    () => localStorage.setItem('umi-admin-phone', JSON.stringify(adminPhone)),
-    [adminPhone],
-  );
-  useEffect(
-    () => localStorage.setItem('umi-merchant-name', JSON.stringify(merchantName)),
-    [merchantName],
-  );
   useEffect(() => {
     if (checkoutOpen && service === 'Diantar manual') setDeliveryAddressOpen(true);
   }, [checkoutOpen, deliveryAddress, service]);
@@ -613,6 +600,8 @@ function App() {
       setAuthOpen(false);
       setShowLoginPassword(false);
       setCart({});
+      setOrders([]);
+      cartLoadedRef.current = false;
       setCheckoutOpen(false);
       setAddProductOpen(false);
       setQrisModalOpen(false);
@@ -956,7 +945,7 @@ function App() {
     });
   }
 
-  function placeOrder(event: React.FormEvent<HTMLFormElement>) {
+  async function placeOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (cartItems.length === 0) return;
     const unavailableItems = cartItems.filter(
@@ -981,51 +970,38 @@ function App() {
       setDeliveryAddressOpen(true);
       return;
     }
-    const orderId = `UB-${Date.now().toString().slice(-6)}`;
-    const createdAt = new Date();
-    const order: Order = {
-      id: orderId,
-      customer,
-      phone,
-      service,
-      address: service === 'Diantar manual' ? deliveryAddress.trim() : undefined,
-      payment,
-      items: cartItems.map(({ id, name, quantity, price }) => ({
-        productId: id,
-        name,
-        quantity,
-        price,
-      })),
-      subtotal: cartTotal,
-      deliveryConfirmed: service !== 'Diantar manual',
-      total: cartTotal,
-      status:
-        service === 'Diantar manual'
-          ? 'Menunggu konfirmasi'
-          : payment === 'QRIS'
-            ? 'Menunggu pembayaran'
-            : 'Menunggu konfirmasi',
-      paymentDeadlineAt:
-        payment === 'QRIS'
-          ? new Date(createdAt.getTime() + paymentDeadlineDuration).toISOString()
-          : undefined,
-      createdAt: createdAt.toISOString(),
-    };
-    setOrders((current) => [order, ...current]);
-    setProducts((current) =>
-      current.map((product) => {
-        const bought = cart[product.id] ?? 0;
-        return bought ? { ...product, stock: Math.max(0, product.stock - bought) } : product;
-      }),
-    );
-    setCart({});
-    setCheckoutOpen(false);
-    setTrackQuery(orderId);
-    setPage('tracking');
-    flash(`Pesanan ${orderId} berhasil dibuat. Silakan selesaikan pembayaran.`);
+    try {
+      const response = await fetch('/api/store/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customer,
+          phone,
+          service,
+          address: service === 'Diantar manual' ? deliveryAddress.trim() : '',
+          payment,
+          items: cartItems.map(({ id, quantity }) => ({ productId: id, quantity })),
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Gagal membuat pesanan.');
+        void refreshStore(false);
+        return;
+      }
+      if (Array.isArray(result.orders)) setOrders(result.orders);
+      if (Array.isArray(result.products)) setProducts(result.products);
+      setCart({});
+      setCheckoutOpen(false);
+      setTrackQuery(result.order?.id ?? '');
+      setPage('tracking');
+      flash(`Pesanan ${result.order?.id ?? ''} berhasil dibuat. Silakan selesaikan pembayaran.`);
+    } catch {
+      flash('Gagal menghubungi server. Coba lagi.');
+    }
   }
 
-  function confirmPaymentByCustomer(order: Order, proofUrl: string) {
+  async function confirmPaymentByCustomer(order: Order, proofUrl: string) {
     if (
       order.payment !== 'QRIS' ||
       !proofUrl.startsWith('data:image/') ||
@@ -1035,45 +1011,54 @@ function App() {
       flash('Unggah bukti gambar QRIS untuk pesanan yang masih menunggu pembayaran.');
       return;
     }
-    setOrders((current) =>
-      current.map((item) =>
-        item.id === order.id
-          ? {
-              ...item,
-              paymentProof: proofUrl,
-              paymentRejectionReason: undefined,
-              status: item.status === 'Menunggu pembayaran' ? 'Menunggu konfirmasi' : item.status,
-            }
-          : item,
-      ),
-    );
-    flash(`Bukti pembayaran pesanan ${order.id} dikirim ke admin untuk diverifikasi.`);
+    try {
+      const response = await fetch(`/api/store/orders/${encodeURIComponent(order.id)}/payment-proof`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proofUrl }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Gagal mengirim bukti pembayaran.');
+        return;
+      }
+      if (Array.isArray(result.orders)) setOrders(result.orders);
+      flash(`Bukti pembayaran pesanan ${order.id} dikirim ke admin untuk diverifikasi.`);
+    } catch {
+      flash('Gagal menghubungi server. Coba lagi.');
+    }
   }
 
-  function rejectPaymentProof() {
+  async function rejectPaymentProof() {
     if (!rejectionOrder || !rejectionReason) return;
     const reason =
       rejectionReason === 'Alasan lain' ? customRejectionReason.trim() : rejectionReason;
     if (!reason) return;
-    setOrders((current) =>
-      current.map((item) =>
-        item.id === rejectionOrder.id
-          ? {
-              ...item,
-              paymentProof: undefined,
-              paymentRejectionReason: reason,
-              status: 'Menunggu pembayaran',
-            }
-          : item,
-      ),
-    );
-    flash(`Bukti pembayaran pesanan ${rejectionOrder.id} ditolak.`);
-    setRejectionOrder(null);
-    setRejectionReason('');
-    setCustomRejectionReason('');
+    try {
+      const response = await fetch(
+        `/api/store/orders/${encodeURIComponent(rejectionOrder.id)}/reject-payment`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason }),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Gagal menolak bukti pembayaran.');
+        return;
+      }
+      if (Array.isArray(result.orders)) setOrders(result.orders);
+      flash(`Bukti pembayaran pesanan ${rejectionOrder.id} ditolak.`);
+      setRejectionOrder(null);
+      setRejectionReason('');
+      setCustomRejectionReason('');
+    } catch {
+      flash('Gagal menghubungi server. Coba lagi.');
+    }
   }
 
-  function cancelOrder(order: Order) {
+  async function cancelOrder(order: Order) {
     const currentOrder = orders.find((item) => item.id === order.id);
     if (
       !currentOrder ||
@@ -1087,24 +1072,56 @@ function App() {
     }
 
     cancelledOrderIds.current.add(currentOrder.id);
-    setOrders((current) =>
-      current.map((item) =>
-        item.id === currentOrder.id && canCustomerCancelOrder(item)
-          ? { ...item, status: 'Dibatalkan' }
-          : item,
-      ),
-    );
-    setProducts((current) =>
-      current.map((product) => {
-        const cancelledQuantity = currentOrder.items
-          .filter((item) => item.productId === product.id)
-          .reduce((sum, item) => sum + item.quantity, 0);
-        return cancelledQuantity
-          ? { ...product, stock: product.stock + cancelledQuantity }
-          : product;
-      }),
-    );
-    flash(`Pesanan ${currentOrder.id} berhasil dibatalkan.`);
+    try {
+      const response = await fetch(
+        `/api/store/orders/${encodeURIComponent(currentOrder.id)}/cancel`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: 'Dibatalkan oleh pelanggan.' }),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok) {
+        cancelledOrderIds.current.delete(currentOrder.id);
+        flash(result.error || 'Gagal membatalkan pesanan.');
+        return;
+      }
+      if (Array.isArray(result.orders)) setOrders(result.orders);
+      if (Array.isArray(result.products)) setProducts(result.products);
+      flash(`Pesanan ${currentOrder.id} berhasil dibatalkan.`);
+    } catch {
+      cancelledOrderIds.current.delete(currentOrder.id);
+      flash('Gagal menghubungi server. Coba lagi.');
+    }
+  }
+
+  async function saveStoreSettings(partial: {
+    qrisImage?: string;
+    adminPhone?: string;
+    merchantName?: string;
+  }) {
+    try {
+      const response = await fetch('/api/store/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(partial),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Gagal menyimpan pengaturan toko.');
+        return false;
+      }
+      if (result.settings) {
+        setQrisImage(result.settings.qrisImage ?? '');
+        if (result.settings.adminPhone) setAdminPhone(result.settings.adminPhone);
+        if (result.settings.merchantName) setMerchantName(result.settings.merchantName);
+      }
+      return true;
+    } catch {
+      flash('Gagal menghubungi server.');
+      return false;
+    }
   }
 
   async function handleQrisUpload(event: React.ChangeEvent<HTMLInputElement>) {
@@ -1117,8 +1134,8 @@ function App() {
       input.value = '';
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setQrisUploadError('Ukuran gambar maksimal 10 MB.');
+    if (file.size > 2 * 1024 * 1024) {
+      setQrisUploadError('Ukuran gambar maksimal 2 MB.');
       input.value = '';
       return;
     }
@@ -1133,8 +1150,10 @@ function App() {
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Canvas is unavailable');
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      setQrisImage(canvas.toDataURL('image/jpeg', 0.92));
-      flash('QRIS toko berhasil diperbarui.');
+      const nextImage = canvas.toDataURL('image/jpeg', 0.92);
+      setQrisImage(nextImage);
+      const ok = await saveStoreSettings({ qrisImage: nextImage });
+      if (ok) flash('QRIS toko berhasil diperbarui.');
     } catch {
       setQrisUploadError('Gambar QRIS tidak dapat diproses. Coba gunakan gambar JPG atau PNG.');
     } finally {
@@ -1143,83 +1162,82 @@ function App() {
     }
   }
 
-  function advanceOrder(order: Order) {
-    if (
-      order.service === 'Diantar manual' &&
-      !order.deliveryConfirmed &&
-      order.status === 'Menunggu konfirmasi'
-    ) {
-      setOrders((current) =>
-        current.map((item) =>
-          item.id === order.id
-            ? {
-                ...item,
-                deliveryConfirmed: true,
-                status: item.payment === 'QRIS' ? 'Menunggu pembayaran' : 'Diproses',
-              }
-            : item,
-        ),
+  async function advanceOrder(order: Order) {
+    try {
+      const response = await fetch(`/api/store/orders/${encodeURIComponent(order.id)}/advance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Gagal memperbarui status pesanan.');
+        return;
+      }
+      if (Array.isArray(result.orders)) setOrders(result.orders);
+    } catch {
+      flash('Gagal menghubungi server. Coba lagi.');
+    }
+  }
+
+  async function markOrderReceived(order: Order, proofPhoto: string) {
+    try {
+      const response = await fetch(`/api/store/orders/${encodeURIComponent(order.id)}/receive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proofPhoto }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Gagal mengonfirmasi penerimaan pesanan.');
+        return;
+      }
+      if (Array.isArray(result.orders)) setOrders(result.orders);
+      flash(`Penerimaan pesanan ${order.id} berhasil dikonfirmasi.`);
+    } catch {
+      flash('Gagal menghubungi server. Coba lagi.');
+    }
+  }
+
+  async function changeStock(productId: string, amount: number) {
+    try {
+      const response = await fetch(
+        `/api/store/products/${encodeURIComponent(productId)}/stock`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ delta: amount }),
+        },
       );
-      return;
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Gagal memperbarui stok.');
+        return;
+      }
+      if (Array.isArray(result.products)) setProducts(result.products);
+    } catch {
+      flash('Gagal menghubungi server.');
     }
-    if (
-      order.payment === 'QRIS' &&
-      ['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status) &&
-      !order.paymentProof
-    ) {
-      flash('Pesanan QRIS hanya dapat diproses setelah bukti pembayaran diterima.');
-      return;
+  }
+
+  async function toggleProductAvailability(productId: string) {
+    try {
+      const response = await fetch(
+        `/api/store/products/${encodeURIComponent(productId)}/toggle`,
+        { method: 'POST' },
+      );
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Gagal mengubah status produk.');
+        return;
+      }
+      if (Array.isArray(result.products)) setProducts(result.products);
+      flash(result.isActive ? 'Produk diaktifkan.' : 'Produk dinonaktifkan.');
+    } catch {
+      flash('Gagal menghubungi server.');
     }
-    const nextStatus: Partial<Record<OrderStatus, OrderStatus>> = {
-      'Menunggu pembayaran': 'Diproses',
-      'Menunggu konfirmasi': 'Diproses',
-      Diproses: order.service === 'Ambil di toko' ? 'Siap diambil' : undefined,
-    };
-    const next = nextStatus[order.status];
-    if (!next) return;
-    setOrders((current) =>
-      current.map((item) =>
-        item.id === order.id
-          ? {
-              ...item,
-              status: next,
-              ...(next === 'Diproses' && item.payment === 'QRIS'
-                ? { paymentVerifiedAt: new Date().toISOString() }
-                : {}),
-            }
-          : item,
-      ),
-    );
   }
 
-  function markOrderReceived(order: Order, proofPhoto: string) {
-    setOrders((current) =>
-      current.map((item) =>
-        item.id === order.id ? { ...item, proofPhoto, status: 'Selesai' } : item,
-      ),
-    );
-    flash(`Penerimaan pesanan ${order.id} berhasil dikonfirmasi.`);
-  }
-
-  function changeStock(productId: string, amount: number) {
-    setProducts((current) =>
-      current.map((item) =>
-        item.id === productId ? { ...item, stock: Math.max(0, item.stock + amount) } : item,
-      ),
-    );
-  }
-
-  function toggleProductAvailability(productId: string) {
-    const product = products.find((item) => item.id === productId);
-    if (!product) return;
-    const isActive = !product.isActive;
-    setProducts((current) =>
-      current.map((item) => (item.id === productId ? { ...item, isActive } : item)),
-    );
-    flash(isActive ? 'Produk diaktifkan.' : 'Produk dinonaktifkan.');
-  }
-
-  function saveProductDescription(event: React.FormEvent<HTMLFormElement>) {
+  async function saveProductDescription(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editingDescriptionProduct) return;
     const description = editingProductDescription.trim();
@@ -1227,34 +1245,58 @@ function App() {
       flash('Deskripsi harus terdiri dari 10 sampai 500 karakter.');
       return;
     }
-    setProducts((current) =>
-      current.map((product) =>
-        product.id === editingDescriptionProduct.id ? { ...product, description } : product,
-      ),
-    );
-    setEditingDescriptionProduct(null);
-    setEditingProductDescription('');
-    flash('Deskripsi produk berhasil diperbarui.');
+    try {
+      const response = await fetch(
+        `/api/store/products/${encodeURIComponent(editingDescriptionProduct.id)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ description }),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Gagal memperbarui deskripsi produk.');
+        return;
+      }
+      if (Array.isArray(result.products)) setProducts(result.products);
+      setEditingDescriptionProduct(null);
+      setEditingProductDescription('');
+      flash('Deskripsi produk berhasil diperbarui.');
+    } catch {
+      flash('Gagal menghubungi server.');
+    }
   }
 
-  function createProduct(event: React.FormEvent<HTMLFormElement>) {
+  async function createProduct(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
-    const name = String(formData.get('name')).trim();
-    const product: Product = {
-      id: `produk-${Date.now()}`,
-      name,
+    const payload = {
+      name: String(formData.get('name')).trim(),
       category: String(formData.get('category')),
       price: Number(formData.get('price')),
       stock: Number(formData.get('stock')),
       unit: String(formData.get('unit')).trim() || 'pcs',
       image: String(formData.get('image')).trim() || productImages.rice,
       description: String(formData.get('description')).trim(),
-      isActive: true,
     };
-    setProducts((current) => [product, ...current]);
-    setAddProductOpen(false);
-    flash('Produk berhasil ditambahkan.');
+    try {
+      const response = await fetch('/api/store/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Gagal menambahkan produk.');
+        return;
+      }
+      if (Array.isArray(result.products)) setProducts(result.products);
+      setAddProductOpen(false);
+      flash('Produk berhasil ditambahkan.');
+    } catch {
+      flash('Gagal menghubungi server.');
+    }
   }
 
   const navItems: { id: Page; label: string; icon: typeof Store }[] =
@@ -2845,6 +2887,7 @@ function App() {
                           className="quiet-button"
                           onClick={() => {
                             setQrisImage('');
+                            void saveStoreSettings({ qrisImage: '' });
                             flash('Kembali menggunakan QRIS Digital Standar Sistem.');
                           }}
                         >
@@ -2876,7 +2919,11 @@ function App() {
                       <input
                         type="text"
                         value={merchantName}
-                        onChange={(e) => setMerchantName(e.target.value.toUpperCase())}
+                        onChange={(e) => {
+                          const value = e.target.value.toUpperCase();
+                          setMerchantName(value);
+                          void saveStoreSettings({ merchantName: value });
+                        }}
                         placeholder="Contoh: UMI BAROKAH SHOP"
                       />
                     </label>
@@ -2885,7 +2932,11 @@ function App() {
                       <input
                         type="tel"
                         value={adminPhone}
-                        onChange={(e) => setAdminPhone(e.target.value)}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          setAdminPhone(value);
+                          void saveStoreSettings({ adminPhone: value });
+                        }}
                         placeholder="081234567890"
                       />
                     </label>
@@ -3777,8 +3828,8 @@ function OrderCard({
       input.value = '';
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setUploadError('Ukuran foto maksimal 10 MB.');
+    if (file.size > 2 * 1024 * 1024) {
+      setUploadError('Ukuran foto maksimal 2 MB.');
       input.value = '';
       return;
     }

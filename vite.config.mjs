@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
 import { createAuthHandler } from './server/auth.mjs';
 import { initializeAuthDatabase } from './server/auth-sqlite.mjs';
+import { createStoreHandler } from './server/store-api.mjs';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -23,8 +24,14 @@ export default defineConfig(({ mode }) => {
         async configureServer(server) {
           const databasePath = resolve(process.env.DB_PATH ?? 'data/umi-barokah.sqlite');
           await mkdir(dirname(databasePath), { recursive: true });
-          const authHandler = createAuthHandler(await initializeAuthDatabase(databasePath));
+          const authContext = await initializeAuthDatabase(databasePath);
+          const authHandler = createAuthHandler(authContext);
+          const storeHandler = createStoreHandler({ database: authContext.database });
           server.middlewares.use((request, response, next) => {
+            if (request.url?.startsWith('/api/store/')) {
+              void storeHandler(request, response);
+              return;
+            }
             if (!request.url?.startsWith('/api/')) return next();
             void authHandler(request, response);
           });

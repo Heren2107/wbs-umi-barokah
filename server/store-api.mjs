@@ -1,0 +1,1226 @@
+import { createHash, randomBytes } from 'node:crypto';
+
+const maxJsonBytes = 4 * 1024 * 1024;
+const maxImageDataUrlBytes = 3 * 1024 * 1024;
+export const paymentDeadlineMs = 24 * 60 * 60 * 1000;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function hashToken(token) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function cookieValue(request, name) {
+  const cookie = request.headers.cookie
+    ?.split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${name}=`));
+  return cookie ? decodeURIComponent(cookie.slice(name.length + 1)) : '';
+}
+
+function sendJson(response, status, value) {
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  response.end(JSON.stringify(value));
+}
+
+async function readJson(request) {
+  if (request.body !== undefined) {
+    try {
+      const body = typeof request.body === 'string' ? JSON.parse(request.body) : request.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw new Error('Invalid request body');
+      }
+      return body;
+    } catch {
+      throw new HttpError(400, 'Format permintaan tidak valid.');
+    }
+  }
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > maxJsonBytes) throw new HttpError(413, 'Ukuran data terlalu besar (maksimal 2 MB gambar).');
+    chunks.push(chunk);
+  }
+  if (chunks.length === 0) return {};
+  try {
+    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('Invalid request body');
+    }
+    return value;
+  } catch {
+    throw new HttpError(400, 'Format permintaan tidak valid.');
+  }
+}
+
+async function dbGet(database, query, ...parameters) {
+  if (typeof database.get === 'function') return database.get(query, ...parameters);
+  return database.prepare(query).get(...parameters);
+}
+
+async function dbAll(database, query, ...parameters) {
+  if (typeof database.all === 'function') return database.all(query, ...parameters);
+  return database.prepare(query).all(...parameters);
+}
+
+async function dbRun(database, query, ...parameters) {
+  if (typeof database.run === 'function') return database.run(query, ...parameters);
+  return database
+    .prepare(query)
+    .run(
+      ...parameters.map((parameter) =>
+        typeof parameter === 'boolean' ? Number(parameter) : parameter,
+      ),
+    );
+}
+
+function toBoolean(value) {
+  return value === true || value === 1;
+}
+
+function toIsoString(value) {
+  if (!value) return undefined;
+  if (value instanceof Date) return value.toISOString();
+  const text = String(value);
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text)) {
+    return `${text.replace(' ', 'T')}Z`;
+  }
+  return text;
+}
+
+function validateImageDataUrl(value, label = 'Gambar') {
+  const url = String(value ?? '');
+  if (!url) return '';
+  if (!/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(url)) {
+    throw new HttpError(400, `${label} harus berformat JPG atau PNG.`);
+  }
+  if (Buffer.byteLength(url, 'utf8') > maxImageDataUrlBytes) {
+    throw new HttpError(400, `Ukuran ${label.toLowerCase()} maksimal 2 MB.`);
+  }
+  return url;
+}
+
+function isUnpaidQrisRow(order, payment) {
+  const proof = payment?.proof_path ?? '';
+  return (
+    order.payment_method === 'QRIS' &&
+    !proof &&
+    ['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status)
+  );
+}
+
+function canCustomerCancelRow(order, payment) {
+  const proof = payment?.proof_path ?? '';
+  if (order.status === 'Menunggu pembayaran') return !proof;
+  if (order.status !== 'Menunggu konfirmasi') return false;
+  if (order.payment_method === 'Tunai') return true;
+  return order.fulfillment_type === 'Diantar manual' && !toBoolean(order.delivery_confirmed) && !proof;
+}
+
+export function createStoreHandler({ database }) {
+  async function getCurrentUser(request) {
+    const token = cookieValue(request, 'umi_session');
+    if (!token) return null;
+    const session = await dbGet(
+      database,
+      `SELECT users.id, users.display_name, users.login_id, users.role, users.phone, users.email,
+              users.address, users.is_active
+       FROM sessions
+       JOIN users ON users.id = sessions.user_id
+       WHERE sessions.token_hash = ? AND sessions.expires_at > ?`,
+      hashToken(token),
+      Date.now(),
+    );
+    if (!session || !toBoolean(session.is_active)) return null;
+    return session;
+  }
+
+  async function writeAuditLog({ userId = null, action, entityType = '', entityId = '', details = {}, request }) {
+    try {
+      await dbRun(
+        database,
+        'INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address) VALUES (?, ?, ?, ?, ?, ?)',
+        userId,
+        action,
+        entityType,
+        String(entityId ?? ''),
+        JSON.stringify(details),
+        String(request?.socket?.remoteAddress ?? ''),
+      );
+    } catch (error) {
+      console.error('Audit log error:', error);
+    }
+  }
+
+  async function recordStatusHistory(orderId, fromStatus, toStatus, changedBy = null, reason = '') {
+    await dbRun(
+      database,
+      'INSERT INTO order_status_histories (order_id, from_status, to_status, changed_by, reason) VALUES (?, ?, ?, ?, ?)',
+      orderId,
+      fromStatus ?? null,
+      toStatus,
+      changedBy,
+      reason,
+    );
+  }
+
+  async function restoreOrderStock(orderId, userId, reason) {
+    const items = await dbAll(
+      database,
+      'SELECT product_id, quantity FROM order_items WHERE order_id = ?',
+      orderId,
+    );
+    for (const item of items) {
+      const product = await dbGet(
+        database,
+        'SELECT id, stock FROM products WHERE id = ?',
+        item.product_id,
+      );
+      if (!product) continue;
+      const stockBefore = Number(product.stock);
+      const quantity = Number(item.quantity);
+      const stockAfter = stockBefore + quantity;
+      await dbRun(
+        database,
+        'UPDATE products SET stock = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        stockAfter,
+        product.id,
+      );
+      await dbRun(
+        database,
+        'INSERT INTO stock_histories (product_id, user_id, order_id, change_type, quantity, stock_before, stock_after, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        product.id,
+        userId,
+        orderId,
+        'order_cancelled',
+        quantity,
+        stockBefore,
+        stockAfter,
+        reason,
+      );
+    }
+  }
+
+  async function cancelExpiredOrders() {
+    const candidateOrders = await dbAll(
+      database,
+      `SELECT orders.*, payments.proof_path AS payment_proof_path
+       FROM orders
+       LEFT JOIN payments ON payments.order_id = orders.id
+       WHERE orders.payment_method = 'QRIS'
+         AND orders.status IN ('Menunggu pembayaran', 'Menunggu konfirmasi')
+         AND orders.payment_deadline IS NOT NULL`,
+    );
+    const now = Date.now();
+    const expiredIds = [];
+    for (const order of candidateOrders) {
+      if (order.payment_proof_path) continue;
+      const deadlineMs = Date.parse(toIsoString(order.payment_deadline) ?? '');
+      if (Number.isFinite(deadlineMs) && deadlineMs <= now) {
+        const previousStatus = order.status;
+        await dbRun(
+          database,
+          "UPDATE orders SET status = 'Dibatalkan', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          order.id,
+        );
+        await restoreOrderStock(
+          order.id,
+          null,
+          'Pembatalan otomatis karena batas waktu pembayaran QRIS habis.',
+        );
+        await recordStatusHistory(
+          order.id,
+          previousStatus,
+          'Dibatalkan',
+          null,
+          'Batas waktu pembayaran QRIS habis.',
+        );
+        expiredIds.push(order.id);
+      }
+    }
+    return expiredIds;
+  }
+
+  async function listCategories() {
+    const rows = await dbAll(
+      database,
+      'SELECT id, name, description, created_at, updated_at FROM categories ORDER BY id ASC',
+    );
+    return rows.map((row) => ({
+      id: Number(row.id),
+      name: row.name,
+      description: row.description ?? '',
+    }));
+  }
+
+  async function listProducts() {
+    const rows = await dbAll(
+      database,
+      `SELECT products.id, products.name, categories.name AS category_name, products.category_id,
+              products.price, products.stock, products.unit, products.image_path,
+              products.description, products.is_active, products.created_at, products.updated_at
+       FROM products
+       JOIN categories ON categories.id = products.category_id
+       ORDER BY products.created_at DESC, products.id ASC`,
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      category: row.category_name,
+      categoryId: Number(row.category_id),
+      price: Number(row.price),
+      stock: Number(row.stock),
+      unit: row.unit || 'pcs',
+      image: row.image_path || '',
+      description: row.description || '',
+      isActive: toBoolean(row.is_active),
+    }));
+  }
+
+  async function getStoreSettings() {
+    const rows = await dbAll(database, 'SELECT key, value FROM store_settings');
+    const settings = {
+      adminPhone: '081234567890',
+      merchantName: 'UMMI BAROKAH SHOP',
+      qrisImage: '',
+    };
+    for (const row of rows) {
+      if (row.key === 'admin_phone') settings.adminPhone = row.value || settings.adminPhone;
+      if (row.key === 'merchant_name') settings.merchantName = row.value || settings.merchantName;
+      if (row.key === 'qris_image') settings.qrisImage = row.value || '';
+    }
+    return settings;
+  }
+
+  async function getUserCart(userId) {
+    const cart = await dbGet(database, 'SELECT id FROM carts WHERE user_id = ?', userId);
+    if (!cart) return {};
+    const items = await dbAll(
+      database,
+      'SELECT product_id, quantity FROM cart_items WHERE cart_id = ?',
+      cart.id,
+    );
+    const result = {};
+    for (const item of items) {
+      result[item.product_id] = Number(item.quantity);
+    }
+    return result;
+  }
+
+  async function setUserCart(userId, cartObject) {
+    let cart = await dbGet(database, 'SELECT id FROM carts WHERE user_id = ?', userId);
+    if (!cart) {
+      const created = await dbRun(database, 'INSERT INTO carts (user_id) VALUES (?)', userId);
+      cart = { id: Number(created.lastInsertRowid) };
+    } else {
+      await dbRun(
+        database,
+        'UPDATE carts SET updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        cart.id,
+      );
+    }
+    await dbRun(database, 'DELETE FROM cart_items WHERE cart_id = ?', cart.id);
+
+    const normalized = {};
+    for (const [productId, rawQuantity] of Object.entries(cartObject ?? {})) {
+      const quantity = Math.floor(Number(rawQuantity));
+      if (!Number.isFinite(quantity) || quantity <= 0) continue;
+      const product = await dbGet(
+        database,
+        'SELECT id, stock, is_active FROM products WHERE id = ?',
+        productId,
+      );
+      if (!product || !toBoolean(product.is_active) || Number(product.stock) <= 0) continue;
+      const clamped = Math.min(quantity, Number(product.stock));
+      await dbRun(
+        database,
+        'INSERT INTO cart_items (cart_id, product_id, quantity) VALUES (?, ?, ?)',
+        cart.id,
+        product.id,
+        clamped,
+      );
+      normalized[product.id] = clamped;
+    }
+    return normalized;
+  }
+
+  async function listOrdersForUser(user) {
+    const rows =
+      user.role === 'customer'
+        ? await dbAll(
+            database,
+            'SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC, id DESC',
+            user.id,
+          )
+        : await dbAll(database, 'SELECT * FROM orders ORDER BY created_at DESC, id DESC');
+
+    if (rows.length === 0) return [];
+
+    const allItems = await dbAll(database, 'SELECT * FROM order_items ORDER BY id ASC');
+    const itemsByOrder = new Map();
+    for (const item of allItems) {
+      const list = itemsByOrder.get(item.order_id) ?? [];
+      list.push({
+        productId: item.product_id,
+        name: item.product_name,
+        quantity: Number(item.quantity),
+        price: Number(item.unit_price),
+      });
+      itemsByOrder.set(item.order_id, list);
+    }
+
+    const allPayments = await dbAll(database, 'SELECT * FROM payments');
+    const paymentByOrder = new Map();
+    for (const payment of allPayments) {
+      paymentByOrder.set(payment.order_id, payment);
+    }
+
+    const allHistories = await dbAll(
+      database,
+      'SELECT * FROM order_status_histories ORDER BY created_at ASC, id ASC',
+    );
+    const historyByOrder = new Map();
+    for (const history of allHistories) {
+      const list = historyByOrder.get(history.order_id) ?? [];
+      list.push({
+        fromStatus: history.from_status ?? undefined,
+        toStatus: history.to_status,
+        reason: history.reason || undefined,
+        createdAt: toIsoString(history.created_at),
+      });
+      historyByOrder.set(history.order_id, list);
+    }
+
+    return rows.map((order) => {
+      const payment = paymentByOrder.get(order.id);
+      return {
+        id: order.id,
+        userId: order.user_id === null ? undefined : Number(order.user_id),
+        customer: order.recipient_name,
+        phone: order.recipient_phone,
+        service: order.fulfillment_type,
+        address: order.address || undefined,
+        note: order.note || undefined,
+        payment: order.payment_method,
+        items: itemsByOrder.get(order.id) ?? [],
+        subtotal: Number(order.subtotal),
+        deliveryConfirmed: toBoolean(order.delivery_confirmed),
+        total: Number(order.total_amount),
+        status: order.status,
+        proofPhoto: order.proof_photo || undefined,
+        paymentProof: payment?.proof_path || undefined,
+        paymentStatus: payment?.status || 'Belum Dibayar',
+        paymentRejectionReason: payment?.rejection_reason || undefined,
+        paymentDeadlineAt: toIsoString(order.payment_deadline),
+        paymentVerifiedAt: toIsoString(payment?.verified_at),
+        paidAt: toIsoString(payment?.paid_at),
+        statusHistory: historyByOrder.get(order.id) ?? [],
+        createdAt: toIsoString(order.created_at) ?? new Date().toISOString(),
+      };
+    });
+  }
+
+  async function generateUniqueOrderId() {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const candidate = `UB-${Math.floor(100000 + (randomBytes(3).readUIntBE(0, 3) % 900000))}`;
+      const existing = await dbGet(database, 'SELECT id FROM orders WHERE id = ?', candidate);
+      if (!existing) return candidate;
+    }
+    return `UB-${Date.now().toString().slice(-6)}`;
+  }
+
+  return async function handleStoreRequest(request, response) {
+    const url = new URL(request.url ?? '/', 'http://localhost');
+    const path = url.pathname;
+
+    try {
+      await cancelExpiredOrders();
+
+      if (request.method === 'GET' && path === '/api/store/bootstrap') {
+        const user = await getCurrentUser(request);
+        const [categories, products, settings] = await Promise.all([
+          listCategories(),
+          listProducts(),
+          getStoreSettings(),
+        ]);
+        const cart = user?.role === 'customer' ? await getUserCart(user.id) : {};
+        const orders = user ? await listOrdersForUser(user) : [];
+        return sendJson(response, 200, { categories, products, settings, cart, orders });
+      }
+
+      if (request.method === 'GET' && path === '/api/store/categories') {
+        return sendJson(response, 200, { categories: await listCategories() });
+      }
+
+      if (request.method === 'POST' && path === '/api/store/categories') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
+        const body = await readJson(request);
+        const name = String(body.name ?? '').trim();
+        const description = String(body.description ?? '').trim();
+        if (name.length < 2 || name.length > 60) {
+          throw new HttpError(400, 'Nama kategori harus terdiri dari 2 sampai 60 karakter.');
+        }
+        if (description.length > 255) {
+          throw new HttpError(400, 'Deskripsi kategori maksimal 255 karakter.');
+        }
+        const duplicate = await dbGet(
+          database,
+          'SELECT id FROM categories WHERE lower(name) = lower(?)',
+          name,
+        );
+        if (duplicate) throw new HttpError(409, 'Nama kategori tersebut sudah ada.');
+        await dbRun(
+          database,
+          'INSERT INTO categories (name, description) VALUES (?, ?)',
+          name,
+          description,
+        );
+        await writeAuditLog({
+          userId: user.id,
+          action: 'category_created',
+          entityType: 'categories',
+          entityId: name,
+          details: { name, description },
+          request,
+        });
+        return sendJson(response, 201, { categories: await listCategories() });
+      }
+
+      const categoryMatch = path.match(/^\/api\/store\/categories\/(\d+)$/);
+      if (categoryMatch && request.method === 'DELETE') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
+        const categoryId = Number(categoryMatch[1]);
+        const used = await dbGet(
+          database,
+          'SELECT id FROM products WHERE category_id = ? LIMIT 1',
+          categoryId,
+        );
+        if (used) {
+          throw new HttpError(409, 'Kategori yang masih digunakan produk tidak dapat dihapus.');
+        }
+        await dbRun(database, 'DELETE FROM categories WHERE id = ?', categoryId);
+        return sendJson(response, 200, { categories: await listCategories() });
+      }
+
+      if (request.method === 'GET' && path === '/api/store/products') {
+        return sendJson(response, 200, { products: await listProducts() });
+      }
+
+      if (request.method === 'POST' && path === '/api/store/products') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
+        const body = await readJson(request);
+        const name = String(body.name ?? '').trim();
+        const categoryName = String(body.category ?? '').trim();
+        const price = Math.floor(Number(body.price));
+        const stock = Math.floor(Number(body.stock));
+        const unit = String(body.unit ?? '').trim() || 'pcs';
+        const image = String(body.image ?? '').trim();
+        const description = String(body.description ?? '').trim();
+        if (name.length < 2 || name.length > 120) {
+          throw new HttpError(400, 'Nama produk harus terdiri dari 2 sampai 120 karakter.');
+        }
+        if (!Number.isFinite(price) || price <= 0) {
+          throw new HttpError(400, 'Harga produk harus lebih dari 0.');
+        }
+        if (!Number.isFinite(stock) || stock < 0) {
+          throw new HttpError(400, 'Stok produk tidak boleh negatif.');
+        }
+        if (description && (description.length < 10 || description.length > 500)) {
+          throw new HttpError(400, 'Deskripsi produk harus terdiri dari 10 sampai 500 karakter.');
+        }
+        let category = await dbGet(
+          database,
+          'SELECT id FROM categories WHERE lower(name) = lower(?)',
+          categoryName,
+        );
+        if (!category) {
+          const createdCategory = await dbRun(
+            database,
+            'INSERT INTO categories (name, description) VALUES (?, ?)',
+            categoryName || 'Umum',
+            '',
+          );
+          category = { id: Number(createdCategory.lastInsertRowid) };
+        }
+        const productId = `produk-${Date.now()}-${randomBytes(2).toString('hex')}`;
+        await dbRun(
+          database,
+          'INSERT INTO products (id, category_id, name, description, price, stock, unit, image_path, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          productId,
+          Number(category.id),
+          name,
+          description,
+          price,
+          stock,
+          unit.slice(0, 30),
+          image,
+          true,
+        );
+        if (stock > 0) {
+          await dbRun(
+            database,
+            'INSERT INTO stock_histories (product_id, user_id, change_type, quantity, stock_before, stock_after, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            productId,
+            user.id,
+            'add',
+            stock,
+            0,
+            stock,
+            'Stok awal produk baru.',
+          );
+        }
+        await writeAuditLog({
+          userId: user.id,
+          action: 'product_created',
+          entityType: 'products',
+          entityId: productId,
+          details: { name, category: categoryName, price, stock },
+          request,
+        });
+        return sendJson(response, 201, {
+          products: await listProducts(),
+          categories: await listCategories(),
+        });
+      }
+
+      const productMatch = path.match(/^\/api\/store\/products\/([^/]+)$/);
+      if (productMatch && request.method === 'PATCH') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
+        const productId = decodeURIComponent(productMatch[1]);
+        const existing = await dbGet(database, 'SELECT * FROM products WHERE id = ?', productId);
+        if (!existing) throw new HttpError(404, 'Produk tidak ditemukan.');
+        const body = await readJson(request);
+        const description =
+          body.description !== undefined ? String(body.description).trim() : existing.description;
+        if (body.description !== undefined && (description.length < 10 || description.length > 500)) {
+          throw new HttpError(400, 'Deskripsi harus terdiri dari 10 sampai 500 karakter.');
+        }
+        const name = body.name !== undefined ? String(body.name).trim() : existing.name;
+        const price = body.price !== undefined ? Math.floor(Number(body.price)) : Number(existing.price);
+        if (!Number.isFinite(price) || price <= 0) {
+          throw new HttpError(400, 'Harga produk harus lebih dari 0.');
+        }
+        await dbRun(
+          database,
+          'UPDATE products SET name = ?, description = ?, price = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+          name,
+          description,
+          price,
+          productId,
+        );
+        await writeAuditLog({
+          userId: user.id,
+          action: 'product_updated',
+          entityType: 'products',
+          entityId: productId,
+          details: { name, price },
+          request,
+        });
+        return sendJson(response, 200, { products: await listProducts() });
+      }
+
+      const productToggleMatch = path.match(/^\/api\/store\/products\/([^/]+)\/toggle$/);
+      if (productToggleMatch && request.method === 'POST') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
+        const productId = decodeURIComponent(productToggleMatch[1]);
+        const existing = await dbGet(database, 'SELECT * FROM products WHERE id = ?', productId);
+        if (!existing) throw new HttpError(404, 'Produk tidak ditemukan.');
+        const nextActive = !toBoolean(existing.is_active);
+        await dbRun(
+          database,
+          'UPDATE products SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+          nextActive,
+          productId,
+        );
+        await writeAuditLog({
+          userId: user.id,
+          action: nextActive ? 'product_activated' : 'product_deactivated',
+          entityType: 'products',
+          entityId: productId,
+          details: { isActive: nextActive },
+          request,
+        });
+        return sendJson(response, 200, { isActive: nextActive, products: await listProducts() });
+      }
+
+      const productStockMatch = path.match(/^\/api\/store\/products\/([^/]+)\/stock$/);
+      if (productStockMatch && request.method === 'POST') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
+        const productId = decodeURIComponent(productStockMatch[1]);
+        const existing = await dbGet(database, 'SELECT * FROM products WHERE id = ?', productId);
+        if (!existing) throw new HttpError(404, 'Produk tidak ditemukan.');
+        const body = await readJson(request);
+        const delta = Math.floor(Number(body.delta ?? 0));
+        if (!Number.isFinite(delta) || delta === 0) {
+          throw new HttpError(400, 'Perubahan stok harus berupa bilangan bulat selain 0.');
+        }
+        const stockBefore = Number(existing.stock);
+        const stockAfter = Math.max(0, stockBefore + delta);
+        const appliedDelta = stockAfter - stockBefore;
+        if (appliedDelta !== 0) {
+          await dbRun(
+            database,
+            'UPDATE products SET stock = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            stockAfter,
+            productId,
+          );
+          await dbRun(
+            database,
+            'INSERT INTO stock_histories (product_id, user_id, change_type, quantity, stock_before, stock_after, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            productId,
+            user.id,
+            appliedDelta > 0 ? 'add' : 'subtract',
+            Math.abs(appliedDelta),
+            stockBefore,
+            stockAfter,
+            String(body.note ?? '').trim() || 'Penyesuaian stok oleh Admin.',
+          );
+        }
+        return sendJson(response, 200, { products: await listProducts() });
+      }
+
+      if (request.method === 'GET' && path === '/api/store/stock-histories') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'admin' && user.role !== 'owner') {
+          throw new HttpError(403, 'Akses hanya untuk Admin atau Owner.');
+        }
+        const rows = await dbAll(
+          database,
+          `SELECT stock_histories.*, products.name AS product_name, users.display_name AS user_name
+           FROM stock_histories
+           JOIN products ON products.id = stock_histories.product_id
+           LEFT JOIN users ON users.id = stock_histories.user_id
+           ORDER BY stock_histories.created_at DESC, stock_histories.id DESC
+           LIMIT 100`,
+        );
+        return sendJson(response, 200, {
+          histories: rows.map((row) => ({
+            id: Number(row.id),
+            productId: row.product_id,
+            productName: row.product_name,
+            userName: row.user_name ?? 'Sistem',
+            orderId: row.order_id ?? undefined,
+            changeType: row.change_type,
+            quantity: Number(row.quantity),
+            stockBefore: Number(row.stock_before),
+            stockAfter: Number(row.stock_after),
+            note: row.note,
+            createdAt: toIsoString(row.created_at),
+          })),
+        });
+      }
+
+      if (path === '/api/store/cart') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (request.method === 'GET') {
+          return sendJson(response, 200, { cart: await getUserCart(user.id) });
+        }
+        if (request.method === 'PUT') {
+          const body = await readJson(request);
+          const cart = await setUserCart(user.id, body.cart ?? {});
+          return sendJson(response, 200, { cart });
+        }
+      }
+
+      if (request.method === 'GET' && path === '/api/store/orders') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        return sendJson(response, 200, { orders: await listOrdersForUser(user) });
+      }
+
+      if (request.method === 'POST' && path === '/api/store/orders') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'customer') {
+          throw new HttpError(403, 'Hanya akun pelanggan yang dapat membuat pesanan.');
+        }
+        const body = await readJson(request);
+        const rawItems = Array.isArray(body.items) ? body.items : [];
+        if (rawItems.length === 0) {
+          throw new HttpError(400, 'Keranjang belanja masih kosong.');
+        }
+        const recipientName = String(body.customer ?? '').trim();
+        const recipientPhone = String(body.phone ?? '').replace(/\D/g, '');
+        const fulfillmentType =
+          body.service === 'Diantar manual' ? 'Diantar manual' : 'Ambil di toko';
+        const address = fulfillmentType === 'Diantar manual' ? String(body.address ?? '').trim() : '';
+        const note = String(body.note ?? '').trim().slice(0, 255);
+        const paymentMethod = body.payment === 'QRIS' ? 'QRIS' : 'Tunai';
+
+        if (recipientName.length < 2 || recipientName.length > 80) {
+          throw new HttpError(400, 'Nama penerima harus terdiri dari 2 sampai 80 karakter.');
+        }
+        if (recipientPhone.length < 8 || recipientPhone.length > 15) {
+          throw new HttpError(400, 'Nomor telepon penerima tidak valid.');
+        }
+        if (fulfillmentType === 'Diantar manual' && !address) {
+          throw new HttpError(400, 'Alamat pengiriman wajib diisi untuk pesanan diantar.');
+        }
+
+        const resolvedItems = [];
+        let subtotal = 0;
+        for (const rawItem of rawItems) {
+          const productId = String(rawItem?.productId ?? '');
+          const quantity = Math.floor(Number(rawItem?.quantity));
+          if (!productId || !Number.isFinite(quantity) || quantity <= 0) {
+            throw new HttpError(400, 'Jumlah barang pada keranjang tidak valid.');
+          }
+          const product = await dbGet(
+            database,
+            'SELECT id, name, price, stock, is_active FROM products WHERE id = ?',
+            productId,
+          );
+          if (!product || !toBoolean(product.is_active)) {
+            throw new HttpError(409, 'Ada produk di keranjang yang sedang tidak tersedia.');
+          }
+          if (quantity > Number(product.stock)) {
+            throw new HttpError(409, `Stok ${product.name} tidak mencukupi (tersisa ${product.stock}).`);
+          }
+          const itemSubtotal = Number(product.price) * quantity;
+          subtotal += itemSubtotal;
+          resolvedItems.push({
+            productId: product.id,
+            name: product.name,
+            price: Number(product.price),
+            quantity,
+            subtotal: itemSubtotal,
+            stockBefore: Number(product.stock),
+          });
+        }
+
+        const orderId = await generateUniqueOrderId();
+        const deliveryConfirmed = fulfillmentType !== 'Diantar manual';
+        const initialStatus =
+          fulfillmentType === 'Diantar manual'
+            ? 'Menunggu konfirmasi'
+            : paymentMethod === 'QRIS'
+              ? 'Menunggu pembayaran'
+              : 'Menunggu konfirmasi';
+        const deadlineIso =
+          paymentMethod === 'QRIS'
+            ? new Date(Date.now() + paymentDeadlineMs).toISOString()
+            : null;
+
+        await dbRun(
+          database,
+          `INSERT INTO orders (id, user_id, recipient_name, recipient_phone, fulfillment_type, address, note, payment_method, subtotal, delivery_confirmed, total_amount, status, payment_deadline)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          orderId,
+          user.id,
+          recipientName,
+          recipientPhone,
+          fulfillmentType,
+          address,
+          note,
+          paymentMethod,
+          subtotal,
+          deliveryConfirmed,
+          subtotal,
+          initialStatus,
+          deadlineIso,
+        );
+
+        for (const item of resolvedItems) {
+          await dbRun(
+            database,
+            'INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity, subtotal) VALUES (?, ?, ?, ?, ?, ?)',
+            orderId,
+            item.productId,
+            item.name,
+            item.price,
+            item.quantity,
+            item.subtotal,
+          );
+          const stockAfter = Math.max(0, item.stockBefore - item.quantity);
+          await dbRun(
+            database,
+            'UPDATE products SET stock = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            stockAfter,
+            item.productId,
+          );
+          await dbRun(
+            database,
+            'INSERT INTO stock_histories (product_id, user_id, order_id, change_type, quantity, stock_before, stock_after, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            item.productId,
+            user.id,
+            orderId,
+            'order_placed',
+            item.quantity,
+            item.stockBefore,
+            stockAfter,
+            `Reservasi stok untuk pesanan ${orderId}.`,
+          );
+        }
+
+        await dbRun(
+          database,
+          "INSERT INTO payments (order_id, method, amount, status) VALUES (?, ?, ?, 'Belum Dibayar')",
+          orderId,
+          paymentMethod,
+          subtotal,
+        );
+        await recordStatusHistory(orderId, null, initialStatus, user.id, 'Pesanan dibuat.');
+        await setUserCart(user.id, {});
+        await writeAuditLog({
+          userId: user.id,
+          action: 'order_created',
+          entityType: 'orders',
+          entityId: orderId,
+          details: { total: subtotal, paymentMethod, fulfillmentType },
+          request,
+        });
+
+        const [orders, products] = await Promise.all([listOrdersForUser(user), listProducts()]);
+        const createdOrder = orders.find((item) => item.id === orderId);
+        return sendJson(response, 201, { order: createdOrder, orders, products, cart: {} });
+      }
+
+      const proofMatch = path.match(/^\/api\/store\/orders\/([^/]+)\/payment-proof$/);
+      if (proofMatch && request.method === 'POST') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        const orderId = decodeURIComponent(proofMatch[1]);
+        const order = await dbGet(database, 'SELECT * FROM orders WHERE id = ?', orderId);
+        if (!order) throw new HttpError(404, 'Pesanan tidak ditemukan.');
+        if (user.role === 'customer' && Number(order.user_id) !== Number(user.id)) {
+          throw new HttpError(403, 'Anda tidak dapat mengakses pesanan ini.');
+        }
+        const payment = await dbGet(database, 'SELECT * FROM payments WHERE order_id = ?', orderId);
+        if (
+          order.payment_method !== 'QRIS' ||
+          !['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status)
+        ) {
+          throw new HttpError(400, 'Unggah bukti hanya berlaku untuk pesanan QRIS yang menunggu pembayaran.');
+        }
+        if (order.payment_deadline && Date.parse(toIsoString(order.payment_deadline) ?? '') <= Date.now()) {
+          throw new HttpError(400, 'Batas waktu pembayaran QRIS sudah berakhir.');
+        }
+        const body = await readJson(request);
+        const proofUrl = validateImageDataUrl(body.proofUrl, 'Bukti pembayaran');
+        if (!proofUrl) throw new HttpError(400, 'Bukti pembayaran wajib berupa gambar JPG atau PNG.');
+        const nowIso = new Date().toISOString();
+        const nextStatus = order.status === 'Menunggu pembayaran' ? 'Menunggu konfirmasi' : order.status;
+        await dbRun(
+          database,
+          "UPDATE payments SET proof_path = ?, payment_note = ?, proof_uploaded_at = ?, rejection_reason = '', status = 'Menunggu Verifikasi', updated_at = CURRENT_TIMESTAMP WHERE order_id = ?",
+          proofUrl,
+          String(body.note ?? '').trim().slice(0, 255),
+          nowIso,
+          orderId,
+        );
+        if (nextStatus !== order.status) {
+          await dbRun(
+            database,
+            'UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            nextStatus,
+            orderId,
+          );
+          await recordStatusHistory(orderId, order.status, nextStatus, user.id, 'Bukti pembayaran QRIS diunggah.');
+        }
+        return sendJson(response, 200, { orders: await listOrdersForUser(user) });
+      }
+
+      const rejectMatch = path.match(/^\/api\/store\/orders\/([^/]+)\/reject-payment$/);
+      if (rejectMatch && request.method === 'POST') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
+        const orderId = decodeURIComponent(rejectMatch[1]);
+        const order = await dbGet(database, 'SELECT * FROM orders WHERE id = ?', orderId);
+        if (!order) throw new HttpError(404, 'Pesanan tidak ditemukan.');
+        const body = await readJson(request);
+        const reason = String(body.reason ?? '').trim();
+        if (!reason) throw new HttpError(400, 'Alasan penolakan pembayaran wajib diisi.');
+        await dbRun(
+          database,
+          "UPDATE payments SET proof_path = '', rejection_reason = ?, status = 'Ditolak', verified_by = ?, verified_at = ?, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?",
+          reason.slice(0, 255),
+          user.id,
+          new Date().toISOString(),
+          orderId,
+        );
+        await dbRun(
+          database,
+          "UPDATE orders SET status = 'Menunggu pembayaran', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          orderId,
+        );
+        await recordStatusHistory(orderId, order.status, 'Menunggu pembayaran', user.id, `Pembayaran ditolak: ${reason}`);
+        await writeAuditLog({
+          userId: user.id,
+          action: 'payment_rejected',
+          entityType: 'payments',
+          entityId: orderId,
+          details: { reason },
+          request,
+        });
+        return sendJson(response, 200, { orders: await listOrdersForUser(user) });
+      }
+
+      const cancelMatch = path.match(/^\/api\/store\/orders\/([^/]+)\/cancel$/);
+      if (cancelMatch && request.method === 'POST') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        const orderId = decodeURIComponent(cancelMatch[1]);
+        const order = await dbGet(database, 'SELECT * FROM orders WHERE id = ?', orderId);
+        if (!order) throw new HttpError(404, 'Pesanan tidak ditemukan.');
+        if (user.role === 'customer' && Number(order.user_id) !== Number(user.id)) {
+          throw new HttpError(403, 'Anda tidak dapat membatalkan pesanan ini.');
+        }
+        if (user.role === 'owner') {
+          throw new HttpError(403, 'Owner tidak dapat membatalkan pesanan.');
+        }
+        const payment = await dbGet(database, 'SELECT * FROM payments WHERE order_id = ?', orderId);
+        if (['Selesai', 'Dibatalkan'].includes(order.status)) {
+          throw new HttpError(400, 'Pesanan ini sudah tidak dapat dibatalkan.');
+        }
+        if (user.role === 'customer' && !canCustomerCancelRow(order, payment)) {
+          throw new HttpError(400, 'Pesanan yang sedang diproses atau sudah diverifikasi tidak dapat dibatalkan.');
+        }
+        const body = await readJson(request);
+        const reason = String(body.reason ?? '').trim() || (user.role === 'admin' ? 'Dibatalkan oleh Admin.' : 'Dibatalkan oleh pelanggan.');
+        await dbRun(
+          database,
+          "UPDATE orders SET status = 'Dibatalkan', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          orderId,
+        );
+        await restoreOrderStock(orderId, user.id, `Pengembalian stok dari pembatalan pesanan ${orderId}.`);
+        await recordStatusHistory(orderId, order.status, 'Dibatalkan', user.id, reason);
+        await writeAuditLog({
+          userId: user.id,
+          action: 'order_cancelled',
+          entityType: 'orders',
+          entityId: orderId,
+          details: { reason },
+          request,
+        });
+        const [orders, products] = await Promise.all([listOrdersForUser(user), listProducts()]);
+        return sendJson(response, 200, { orders, products });
+      }
+
+      const advanceMatch = path.match(/^\/api\/store\/orders\/([^/]+)\/advance$/);
+      if (advanceMatch && request.method === 'POST') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
+        const orderId = decodeURIComponent(advanceMatch[1]);
+        const order = await dbGet(database, 'SELECT * FROM orders WHERE id = ?', orderId);
+        if (!order) throw new HttpError(404, 'Pesanan tidak ditemukan.');
+        const payment = await dbGet(database, 'SELECT * FROM payments WHERE order_id = ?', orderId);
+
+        if (
+          order.fulfillment_type === 'Diantar manual' &&
+          !toBoolean(order.delivery_confirmed) &&
+          order.status === 'Menunggu konfirmasi'
+        ) {
+          const nextStatus = order.payment_method === 'QRIS' ? 'Menunggu pembayaran' : 'Diproses';
+          await dbRun(
+            database,
+            'UPDATE orders SET delivery_confirmed = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            true,
+            nextStatus,
+            orderId,
+          );
+          await recordStatusHistory(orderId, order.status, nextStatus, user.id, 'Pesanan antar dikonfirmasi Admin.');
+          return sendJson(response, 200, { orders: await listOrdersForUser(user) });
+        }
+
+        if (
+          order.payment_method === 'QRIS' &&
+          ['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status) &&
+          !payment?.proof_path
+        ) {
+          throw new HttpError(400, 'Pesanan QRIS hanya dapat diproses setelah bukti pembayaran diterima.');
+        }
+
+        const nextMap = {
+          'Menunggu pembayaran': 'Diproses',
+          'Menunggu konfirmasi': 'Diproses',
+          Diproses: order.fulfillment_type === 'Ambil di toko' ? 'Siap diambil' : undefined,
+        };
+        const nextStatus = nextMap[order.status];
+        if (!nextStatus) throw new HttpError(400, 'Status pesanan tidak dapat dilanjutkan lagi.');
+
+        await dbRun(
+          database,
+          'UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+          nextStatus,
+          orderId,
+        );
+        if (nextStatus === 'Diproses' && order.payment_method === 'QRIS') {
+          const nowIso = new Date().toISOString();
+          await dbRun(
+            database,
+            "UPDATE payments SET status = 'Lunas', verified_by = ?, verified_at = ?, paid_at = ?, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?",
+            user.id,
+            nowIso,
+            nowIso,
+            orderId,
+          );
+          await writeAuditLog({
+            userId: user.id,
+            action: 'payment_approved',
+            entityType: 'payments',
+            entityId: orderId,
+            details: { amount: Number(order.total_amount) },
+            request,
+          });
+        }
+        await recordStatusHistory(orderId, order.status, nextStatus, user.id, `Status diubah menjadi ${nextStatus}.`);
+        await writeAuditLog({
+          userId: user.id,
+          action: 'order_status_changed',
+          entityType: 'orders',
+          entityId: orderId,
+          details: { from: order.status, to: nextStatus },
+          request,
+        });
+        return sendJson(response, 200, { orders: await listOrdersForUser(user) });
+      }
+
+      const receiveMatch = path.match(/^\/api\/store\/orders\/([^/]+)\/receive$/);
+      if (receiveMatch && request.method === 'POST') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        const orderId = decodeURIComponent(receiveMatch[1]);
+        const order = await dbGet(database, 'SELECT * FROM orders WHERE id = ?', orderId);
+        if (!order) throw new HttpError(404, 'Pesanan tidak ditemukan.');
+        if (user.role === 'customer' && Number(order.user_id) !== Number(user.id)) {
+          throw new HttpError(403, 'Anda tidak dapat mengonfirmasi pesanan ini.');
+        }
+        if (user.role === 'owner') {
+          throw new HttpError(403, 'Owner tidak dapat mengonfirmasi penerimaan pesanan.');
+        }
+        if (['Selesai', 'Dibatalkan'].includes(order.status)) {
+          throw new HttpError(400, 'Pesanan ini sudah selesai atau dibatalkan.');
+        }
+        const body = await readJson(request);
+        const proofPhoto = body.proofPhoto ? validateImageDataUrl(body.proofPhoto, 'Foto penerimaan') : '';
+        const nowIso = new Date().toISOString();
+        await dbRun(
+          database,
+          "UPDATE orders SET status = 'Selesai', proof_photo = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          proofPhoto,
+          orderId,
+        );
+        await dbRun(
+          database,
+          "UPDATE payments SET status = 'Lunas', paid_at = COALESCE(paid_at, ?), verified_by = COALESCE(verified_by, ?), verified_at = COALESCE(verified_at, ?), updated_at = CURRENT_TIMESTAMP WHERE order_id = ?",
+          nowIso,
+          user.id,
+          nowIso,
+          orderId,
+        );
+        await recordStatusHistory(orderId, order.status, 'Selesai', user.id, 'Pesanan diterima dan selesai.');
+        await writeAuditLog({
+          userId: user.id,
+          action: 'order_completed',
+          entityType: 'orders',
+          entityId: orderId,
+          details: { paymentMethod: order.payment_method, total: Number(order.total_amount) },
+          request,
+        });
+        return sendJson(response, 200, { orders: await listOrdersForUser(user) });
+      }
+
+      if (path === '/api/store/settings') {
+        if (request.method === 'GET') {
+          return sendJson(response, 200, { settings: await getStoreSettings() });
+        }
+        if (request.method === 'PUT') {
+          const user = await getCurrentUser(request);
+          if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+          if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
+          const body = await readJson(request);
+          if (body.adminPhone !== undefined) {
+            const adminPhone = String(body.adminPhone).replace(/\D/g, '').slice(0, 15);
+            await dbRun(
+              database,
+              'UPDATE store_settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ?',
+              adminPhone,
+              'admin_phone',
+            );
+          }
+          if (body.merchantName !== undefined) {
+            const merchantName = String(body.merchantName).trim().slice(0, 80);
+            await dbRun(
+              database,
+              'UPDATE store_settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ?',
+              merchantName,
+              'merchant_name',
+            );
+          }
+          if (body.qrisImage !== undefined) {
+            const qrisImage = validateImageDataUrl(body.qrisImage, 'Gambar QRIS');
+            await dbRun(
+              database,
+              'UPDATE store_settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ?',
+              qrisImage,
+              'qris_image',
+            );
+          }
+          return sendJson(response, 200, { settings: await getStoreSettings() });
+        }
+      }
+
+      if (request.method === 'GET' && path === '/api/store/audit-logs') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'admin' && user.role !== 'owner') {
+          throw new HttpError(403, 'Akses hanya untuk Admin atau Owner.');
+        }
+        const rows = await dbAll(
+          database,
+          `SELECT audit_logs.*, users.display_name AS user_name
+           FROM audit_logs
+           LEFT JOIN users ON users.id = audit_logs.user_id
+           ORDER BY audit_logs.created_at DESC, audit_logs.id DESC
+           LIMIT 100`,
+        );
+        return sendJson(response, 200, {
+          logs: rows.map((row) => ({
+            id: Number(row.id),
+            userName: row.user_name ?? 'Sistem',
+            action: row.action,
+            entityType: row.entity_type,
+            entityId: row.entity_id,
+            details: row.details,
+            ipAddress: row.ip_address,
+            createdAt: toIsoString(row.created_at),
+          })),
+        });
+      }
+
+      return sendJson(response, 404, { error: 'Endpoint toko tidak ditemukan.' });
+    } catch (error) {
+      if (error instanceof HttpError) {
+        return sendJson(response, error.status, { error: error.message });
+      }
+      console.error('Store API error:', error);
+      return sendJson(response, 500, { error: 'Terjadi kesalahan pada server.' });
+    }
+  };
+}
