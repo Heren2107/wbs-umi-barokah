@@ -49,6 +49,8 @@ import { QrisModal } from './components/QrisModal';
 
 type Page =
   | 'shop'
+  | 'cart'
+  | 'product-detail'
   | 'tracking'
   | 'history'
   | 'order-detail'
@@ -103,6 +105,8 @@ interface Order {
   proofPhoto?: string;
   paymentProof?: string;
   paymentRejectionReason?: string;
+  paymentDeadlineAt?: string;
+  paymentVerifiedAt?: string;
   createdAt: string;
 }
 
@@ -227,6 +231,21 @@ const money = (amount: number) =>
     maximumFractionDigits: 0,
   }).format(amount);
 const productsPerPage = 12;
+const paymentDeadlineDuration = 60 * 60 * 1000;
+
+function getPaymentDeadline(order: Order): number {
+  return order.paymentDeadlineAt
+    ? Date.parse(order.paymentDeadlineAt)
+    : Date.parse(order.createdAt) + paymentDeadlineDuration;
+}
+
+function isUnpaidQrisOrder(order: Order): boolean {
+  return (
+    order.payment === 'QRIS' &&
+    !order.paymentProof &&
+    ['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status)
+  );
+}
 
 function canCustomerCancelOrder(order: Order): boolean {
   if (order.status === 'Menunggu pembayaran') return !order.paymentProof;
@@ -238,7 +257,14 @@ function canCustomerCancelOrder(order: Order): boolean {
 function canAccessPage(role: UserRole, page: Page): boolean {
   if (page === 'profile') return true;
   if (role === 'customer')
-    return page === 'shop' || page === 'tracking' || page === 'history' || page === 'order-detail';
+    return (
+      page === 'shop' ||
+      page === 'cart' ||
+      page === 'product-detail' ||
+      page === 'tracking' ||
+      page === 'history' ||
+      page === 'order-detail'
+    );
   if (role === 'admin')
     return (
       page === 'admin' ||
@@ -267,6 +293,7 @@ function loadData<T>(key: string, fallback: T): T {
 
 function App() {
   const [page, setPageState] = useState<Page>('shop');
+  const [pendingPage, setPendingPage] = useState<Page | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
@@ -315,7 +342,6 @@ function App() {
   const [sort, setSort] = useState('Terbaru');
   const [catalogPage, setCatalogPage] = useState(1);
   const [hideOutOfStock, setHideOutOfStock] = useState(false);
-  const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [addProductOpen, setAddProductOpen] = useState(false);
   const [editingDescriptionProduct, setEditingDescriptionProduct] = useState<Product | null>(null);
@@ -450,6 +476,53 @@ function App() {
 
   useEffect(() => localStorage.setItem('umi-products', JSON.stringify(products)), [products]);
   useEffect(() => localStorage.setItem('umi-orders', JSON.stringify(orders)), [orders]);
+  useEffect(() => {
+    function cancelExpiredPayments() {
+      const expiredOrders = orders.filter(
+        (order) =>
+          isUnpaidQrisOrder(order) &&
+          getPaymentDeadline(order) <= Date.now() &&
+          !cancelledOrderIds.current.has(order.id),
+      );
+      if (expiredOrders.length === 0) return;
+
+      const expiredOrderIds = new Set(expiredOrders.map((order) => order.id));
+      for (const order of expiredOrders) cancelledOrderIds.current.add(order.id);
+
+      setOrders((current) =>
+        current.map((order) =>
+          expiredOrderIds.has(order.id) && isUnpaidQrisOrder(order)
+            ? { ...order, status: 'Dibatalkan' }
+            : order,
+        ),
+      );
+      setProducts((current) =>
+        current.map((product) => {
+          const restockedQuantity = expiredOrders.reduce(
+            (total, order) =>
+              total +
+              order.items
+                .filter((item) => item.productId === product.id)
+                .reduce((quantity, item) => quantity + item.quantity, 0),
+            0,
+          );
+          return restockedQuantity
+            ? { ...product, stock: product.stock + restockedQuantity }
+            : product;
+        }),
+      );
+      flash(
+        expiredOrders.length === 1
+          ? `Waktu pembayaran pesanan ${expiredOrders[0].id} habis. Pesanan dibatalkan dan stok dikembalikan.`
+          : `${expiredOrders.length} pesanan QRIS dibatalkan karena batas pembayaran habis. Stok dikembalikan.`,
+      );
+    }
+
+    cancelExpiredPayments();
+    if (!orders.some(isUnpaidQrisOrder)) return;
+    const timerId = window.setInterval(cancelExpiredPayments, 1000);
+    return () => window.clearInterval(timerId);
+  }, [orders]);
   useEffect(() => localStorage.setItem('umi-qris-image', JSON.stringify(qrisImage)), [qrisImage]);
   useEffect(() => localStorage.setItem('umi-theme', JSON.stringify(theme)), [theme]);
   useEffect(
@@ -495,9 +568,12 @@ function App() {
       const signedInUser = result.user;
       setUser(signedInUser);
       setShowLoginPassword(false);
+      const homePage: Page =
+        signedInUser.role === 'admin' ? 'admin' : signedInUser.role === 'owner' ? 'owner' : 'shop';
       setPageState(
-        signedInUser.role === 'admin' ? 'admin' : signedInUser.role === 'owner' ? 'owner' : 'shop',
+        pendingPage && canAccessPage(signedInUser.role, pendingPage) ? pendingPage : homePage,
       );
+      setPendingPage(null);
       setAuthOpen(false);
       if (pendingPurchase && signedInUser.role === 'customer') {
         setCart((current) => ({
@@ -505,7 +581,7 @@ function App() {
           [pendingPurchase.productId]:
             (current[pendingPurchase.productId] ?? 0) + pendingPurchase.quantity,
         }));
-        setCartOpen(true);
+        setPageState('cart');
       }
       setPendingPurchase(null);
       setAuthPassword('');
@@ -533,10 +609,10 @@ function App() {
       if (!response.ok) throw new Error(result.error || 'Gagal keluar.');
       setUser(null);
       setPageState('shop');
+      setPendingPage(null);
       setAuthOpen(false);
       setShowLoginPassword(false);
       setCart({});
-      setCartOpen(false);
       setCheckoutOpen(false);
       setAddProductOpen(false);
       setQrisModalOpen(false);
@@ -692,7 +768,11 @@ function App() {
   }
 
   function setPage(nextPage: Page) {
-    if (!user || !canAccessPage(user.role, nextPage)) return;
+    if (
+      (!user && nextPage !== 'shop' && nextPage !== 'product-detail') ||
+      (user && !canAccessPage(user.role, nextPage))
+    )
+      return;
     if (page === nextPage) return;
     const transitionDocument = document as Document & {
       startViewTransition?: (callback: () => void) => {
@@ -824,6 +904,7 @@ function App() {
   function openQuantityPicker(product: Product) {
     setSelectedProduct(product);
     setSelectedQuantity(1);
+    setPage('product-detail');
   }
 
   function addSelectedToCart() {
@@ -845,6 +926,7 @@ function App() {
     if (!user) {
       setPendingPurchase({ productId: selectedProduct.id, quantity: selectedQuantity });
       setSelectedProduct(null);
+      setPage('shop');
       setAuthMode('login');
       setShowLoginPassword(false);
       setAuthError('');
@@ -857,6 +939,7 @@ function App() {
     }));
     flash(`${selectedQuantity} ${currentProduct.unit} ${currentProduct.name} ditambahkan.`);
     setSelectedProduct(null);
+    setPage('shop');
   }
 
   function updateQuantity(productId: string, change: number) {
@@ -899,6 +982,7 @@ function App() {
       return;
     }
     const orderId = `UB-${Date.now().toString().slice(-6)}`;
+    const createdAt = new Date();
     const order: Order = {
       id: orderId,
       customer,
@@ -921,7 +1005,11 @@ function App() {
           : payment === 'QRIS'
             ? 'Menunggu pembayaran'
             : 'Menunggu konfirmasi',
-      createdAt: new Date().toISOString(),
+      paymentDeadlineAt:
+        payment === 'QRIS'
+          ? new Date(createdAt.getTime() + paymentDeadlineDuration).toISOString()
+          : undefined,
+      createdAt: createdAt.toISOString(),
     };
     setOrders((current) => [order, ...current]);
     setProducts((current) =>
@@ -932,13 +1020,21 @@ function App() {
     );
     setCart({});
     setCheckoutOpen(false);
-    setCartOpen(false);
     setTrackQuery(orderId);
     setPage('tracking');
     flash(`Pesanan ${orderId} berhasil dibuat. Silakan selesaikan pembayaran.`);
   }
 
-  function uploadPaymentProof(order: Order, proofUrl: string) {
+  function confirmPaymentByCustomer(order: Order, proofUrl: string) {
+    if (
+      order.payment !== 'QRIS' ||
+      !proofUrl.startsWith('data:image/') ||
+      getPaymentDeadline(order) <= Date.now() ||
+      !['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status)
+    ) {
+      flash('Unggah bukti gambar QRIS untuk pesanan yang masih menunggu pembayaran.');
+      return;
+    }
     setOrders((current) =>
       current.map((item) =>
         item.id === order.id
@@ -951,21 +1047,7 @@ function App() {
           : item,
       ),
     );
-    flash(`Bukti transfer untuk pesanan ${order.id} berhasil dikirim.`);
-  }
-
-  function confirmPaymentByCustomer(order: Order) {
-    setOrders((current) =>
-      current.map((item) =>
-        item.id === order.id
-          ? {
-              ...item,
-              status: item.status === 'Menunggu pembayaran' ? 'Menunggu konfirmasi' : item.status,
-            }
-          : item,
-      ),
-    );
-    flash(`Konfirmasi pembayaran pesanan ${order.id} dikirim ke admin toko.`);
+    flash(`Bukti pembayaran pesanan ${order.id} dikirim ke admin untuk diverifikasi.`);
   }
 
   function rejectPaymentProof() {
@@ -1096,7 +1178,17 @@ function App() {
     const next = nextStatus[order.status];
     if (!next) return;
     setOrders((current) =>
-      current.map((item) => (item.id === order.id ? { ...item, status: next } : item)),
+      current.map((item) =>
+        item.id === order.id
+          ? {
+              ...item,
+              status: next,
+              ...(next === 'Diproses' && item.payment === 'QRIS'
+                ? { paymentVerifiedAt: new Date().toISOString() }
+                : {}),
+            }
+          : item,
+      ),
     );
   }
 
@@ -1187,7 +1279,11 @@ function App() {
               { id: 'owner-reports', label: 'Laporan', icon: Download },
               { id: 'profile', label: 'Profil', icon: UserRound },
             ]
-          : [{ id: 'shop', label: 'Belanja', icon: Store }];
+          : [
+              { id: 'shop', label: 'Belanja', icon: Store },
+              { id: 'tracking', label: 'Pesanan', icon: ClipboardList },
+              { id: 'history', label: 'Riwayat Pesanan', icon: Clock3 },
+            ];
   const homePage: Page =
     user?.role === 'admin' ? 'admin' : user?.role === 'owner' ? 'owner' : 'shop';
   const showingAuth = authOpen && !user;
@@ -1203,7 +1299,7 @@ function App() {
             className="brand"
             onClick={() => {
               if (user) setPage(homePage);
-              else document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' });
+              else setPage('shop');
             }}
             aria-label="Ummi Barokah Shop, ke beranda"
           >
@@ -1229,10 +1325,18 @@ function App() {
             {navItems.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
-                className={`nav-link ${page === id || (page === 'order-detail' && id === orderDetailReturnPage) ? 'active' : ''}`}
+                className={`nav-link ${page === id || ((page === 'cart' || page === 'product-detail') && id === 'shop') || (page === 'order-detail' && id === orderDetailReturnPage) ? 'active' : ''}`}
                 onClick={() => {
                   if (user) setPage(id);
-                  else document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' });
+                  else if (id === 'shop') {
+                    document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' });
+                  } else {
+                    setPendingPage(id);
+                    setAuthMode('login');
+                    setShowLoginPassword(false);
+                    setAuthError('');
+                    setAuthOpen(true);
+                  }
                 }}
               >
                 <Icon size={16} />
@@ -1253,7 +1357,7 @@ function App() {
             {user?.role === 'customer' && (
               <button
                 className="cart-button"
-                onClick={() => setCartOpen(true)}
+                onClick={() => setPage('cart')}
                 aria-label={`Keranjang, ${cartCount} barang`}
               >
                 <ShoppingCart size={19} />
@@ -1392,6 +1496,7 @@ function App() {
                   type="button"
                   onClick={() => {
                     setAuthOpen(false);
+                    setPendingPage(null);
                     setShowLoginPassword(false);
                     setAuthError('');
                     setPendingPurchase(null);
@@ -1483,6 +1588,7 @@ function App() {
                 type="button"
                 onClick={() => {
                   setAuthOpen(false);
+                  setPendingPage(null);
                   setShowLoginPassword(false);
                   setAuthError('');
                   setPendingPurchase(null);
@@ -1492,7 +1598,119 @@ function App() {
               </button>
             </section>
           ))}
-        {!showingAuth && (!user || page === 'shop') && (
+        {!showingAuth && page === 'product-detail' && currentSelectedProduct && (
+          <section className="page-section product-detail-page">
+            <button
+              type="button"
+              className="product-detail-back"
+              onClick={() => {
+                setSelectedProduct(null);
+                setPage('shop');
+              }}
+            >
+              <ChevronLeft size={17} /> Kembali ke katalog
+            </button>
+            <div className="product-detail-layout">
+              <div className="product-detail-image">
+                <img src={currentSelectedProduct.image} alt={currentSelectedProduct.name} />
+              </div>
+              <div className="product-detail-content">
+                <p className="eyebrow">
+                  {currentSelectedProduct.category} · {currentSelectedProduct.unit}
+                </p>
+                <h1>{currentSelectedProduct.name}</h1>
+                <strong className="product-detail-price">
+                  {money(currentSelectedProduct.price)}
+                </strong>
+                <p className="product-detail-stock">
+                  {currentSelectedProduct.isActive
+                    ? `${selectedRemainingStock} tersedia`
+                    : 'Produk sedang tidak tersedia'}
+                </p>
+                <div className="product-detail-description">
+                  <h2>Deskripsi produk</h2>
+                  <p>{currentSelectedProduct.description || 'Deskripsi belum tersedia.'}</p>
+                </div>
+                {currentSelectedProduct.isActive && selectedRemainingStock > 0 ? (
+                  <>
+                    <label className="quantity-picker-label" htmlFor="product-detail-quantity">
+                      Jumlah yang ingin dibeli
+                    </label>
+                    <div className="quantity-picker product-detail-quantity">
+                      <button
+                        className="icon-button"
+                        type="button"
+                        onClick={() => setSelectedQuantity((quantity) => Math.max(1, quantity - 1))}
+                        disabled={selectedQuantity <= 1}
+                        aria-label="Kurangi jumlah"
+                      >
+                        <Minus size={17} />
+                      </button>
+                      <input
+                        id="product-detail-quantity"
+                        type="number"
+                        min="1"
+                        max={selectedRemainingStock}
+                        value={selectedQuantity}
+                        onChange={(event) => {
+                          const quantity = Number(event.target.value);
+                          setSelectedQuantity(
+                            Math.max(
+                              1,
+                              Math.min(selectedRemainingStock, Math.floor(quantity) || 1),
+                            ),
+                          );
+                        }}
+                        aria-label="Jumlah barang"
+                      />
+                      <button
+                        className="icon-button"
+                        type="button"
+                        onClick={() =>
+                          setSelectedQuantity((quantity) =>
+                            Math.min(selectedRemainingStock, quantity + 1),
+                          )
+                        }
+                        disabled={selectedQuantity >= selectedRemainingStock}
+                        aria-label="Tambah jumlah"
+                      >
+                        <Plus size={17} />
+                      </button>
+                    </div>
+                    <div className="quantity-subtotal">
+                      <span>Subtotal</span>
+                      <strong>{money(currentSelectedProduct.price * selectedQuantity)}</strong>
+                    </div>
+                  </>
+                ) : (
+                  <p className="unavailable-product-note" role="status">
+                    {currentSelectedProduct.isActive
+                      ? 'Produk sedang kehabisan stok.'
+                      : 'Produk sedang tidak tersedia.'}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  className="checkout-button product-detail-add"
+                  onClick={addSelectedToCart}
+                  disabled={
+                    !currentSelectedProduct.isActive ||
+                    selectedRemainingStock < 1 ||
+                    selectedQuantity > selectedRemainingStock
+                  }
+                >
+                  {currentSelectedProduct.isActive
+                    ? selectedRemainingStock < 1
+                      ? 'Stok habis'
+                      : `Tambah ${selectedQuantity} barang ke keranjang`
+                    : 'Produk tidak aktif'}
+                  <ShoppingCart size={17} />
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+        {!showingAuth && page === 'shop' && (
           <>
             <section className="welcome-row">
               <div>
@@ -1789,6 +2007,94 @@ function App() {
           </>
         )}
 
+        {user?.role === 'customer' && page === 'cart' && (
+          <section className="page-section cart-page">
+            <div className="page-heading">
+              <div>
+                <p className="eyebrow">BELANJAANMU</p>
+                <h1>Keranjang belanja</h1>
+                <p className="page-subtitle">{cartCount} barang siap untuk checkout.</p>
+              </div>
+              <button className="text-action cart-continue-button" onClick={() => setPage('shop')}>
+                <ChevronLeft size={16} /> Lanjut belanja
+              </button>
+            </div>
+            {cartItems.length ? (
+              <div className="cart-page-layout">
+                <div className="cart-page-items">
+                  <div className="cart-shipping-meter">
+                    <div className="meter-text">
+                      <span>
+                        {cartTotal >= 100000
+                          ? '🎉 Pesanan memenuhi syarat pengantaran prioritas!'
+                          : `Tambah ${money(Math.max(0, 100000 - cartTotal))} lagi untuk layanan prioritas!`}
+                      </span>
+                    </div>
+                    <div className="meter-bar-track">
+                      <div
+                        className="meter-bar-fill"
+                        style={{ width: `${Math.min(100, (cartTotal / 100000) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                  <div className="cart-lines">
+                    {cartItems.map((item) => (
+                      <div className="cart-line" key={item.id}>
+                        <img src={item.image} alt="" />
+                        <div className="cart-line-info">
+                          <strong>{item.name}</strong>
+                          <small>
+                            {money(item.price)} / {item.unit}
+                          </small>
+                          <b>{money(item.price * item.quantity)}</b>
+                        </div>
+                        <div className="quantity-control">
+                          <button
+                            type="button"
+                            onClick={() => updateQuantity(item.id, -1)}
+                            aria-label={`Kurangi ${item.name}`}
+                          >
+                            <Minus size={13} />
+                          </button>
+                          <span>{item.quantity}</span>
+                          <button
+                            type="button"
+                            onClick={() => updateQuantity(item.id, 1)}
+                            disabled={!item.isActive || item.quantity >= item.stock}
+                            aria-label={`Tambah ${item.name}`}
+                          >
+                            <Plus size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <aside className="cart-page-summary">
+                  <p className="eyebrow">RINGKASAN PESANAN</p>
+                  <div>
+                    <span>Subtotal ({cartCount} barang)</span>
+                    <strong>{money(cartTotal)}</strong>
+                  </div>
+                  <small>Biaya pengantaran, bila ada, dibicarakan langsung dengan admin.</small>
+                  <button className="checkout-button" onClick={() => setCheckoutOpen(true)}>
+                    Lanjut ke checkout <ArrowRight size={17} />
+                  </button>
+                </aside>
+              </div>
+            ) : (
+              <div className="empty-state large cart-empty-state">
+                <ShoppingBag size={30} />
+                <h3>Keranjang masih kosong</h3>
+                <p>Yuk, pilih kebutuhan yang kamu cari.</p>
+                <button className="text-action" onClick={() => setPage('shop')}>
+                  Kembali belanja <ArrowRight size={15} />
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
         {user && page === 'tracking' && (
           <section className="page-section tracking-page">
             <div className="page-heading">
@@ -1845,7 +2151,6 @@ function App() {
                     adminPhone={adminPhone}
                     onAdvance={advanceOrder}
                     onReceive={markOrderReceived}
-                    onUploadPaymentProof={uploadPaymentProof}
                     onCustomerMarkPaid={confirmPaymentByCustomer}
                     onCancel={cancelOrder}
                     onViewDetails={(selectedOrder) => {
@@ -1949,10 +2254,30 @@ function App() {
                   adminPhone={adminPhone}
                   onAdvance={advanceOrder}
                   onReceive={markOrderReceived}
-                  onUploadPaymentProof={uploadPaymentProof}
                   onCustomerMarkPaid={confirmPaymentByCustomer}
                   onCancel={cancelOrder}
                 />
+                {selectedCustomerOrder.payment === 'QRIS' &&
+                  (selectedCustomerOrder.paymentVerifiedAt ||
+                    (selectedCustomerOrder.paymentProof &&
+                      ['Diproses', 'Siap diambil', 'Selesai'].includes(
+                        selectedCustomerOrder.status,
+                      ))) &&
+                  selectedCustomerOrder.status !== 'Dibatalkan' && (
+                    <div className="order-location-card">
+                      <span className="order-location-icon">
+                        <MapPin size={20} />
+                      </span>
+                      <div className="order-location-copy">
+                        <p className="eyebrow">PEMBAYARAN TERVERIFIKASI</p>
+                        <strong>Lokasi toko Umi Barokah</strong>
+                        <span>Petunjuk arah tersedia kapan saja selama pesanan ini.</span>
+                      </div>
+                      <a className="primary-button" href={mapUrl} target="_blank" rel="noreferrer">
+                        Buka Google Maps <ArrowUpRight size={14} />
+                      </a>
+                    </div>
+                  )}
               </div>
             ) : (
               <div className="empty-state large">
@@ -2312,6 +2637,15 @@ function App() {
                     <ArrowDownRight size={13} /> Di bawah 6 unit
                   </small>
                 </div>
+                <div>
+                  <span>MENUNGGU VERIFIKASI</span>
+                  <strong>
+                    {orders.filter((order) => order.status === 'Menunggu konfirmasi').length}
+                  </strong>
+                  <small>
+                    <ShieldCheck size={13} /> Menunggu tindakan admin
+                  </small>
+                </div>
               </div>
             )}
             {page === 'admin' && (
@@ -2320,7 +2654,7 @@ function App() {
                   <div>
                     <p className="eyebrow">PEMBAYARAN</p>
                     <h2>
-                      Pesanan menunggu verifikasi{' '}
+                      Bukti QRIS menunggu verifikasi{' '}
                       <span>
                         {
                           orders.filter(
@@ -2905,217 +3239,6 @@ function App() {
         </footer>
       )}
 
-      {cartOpen && (
-        <div
-          className="overlay"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setCartOpen(false);
-          }}
-        >
-          <aside className="cart-drawer" aria-label="Keranjang belanja">
-            <div className="drawer-heading">
-              <div>
-                <p className="eyebrow">BELANJAANMU</p>
-                <h2>
-                  Keranjang <span>{cartCount}</span>
-                </h2>
-              </div>
-              <button className="icon-button" onClick={() => setCartOpen(false)} aria-label="Tutup">
-                <X size={20} />
-              </button>
-            </div>
-            {cartItems.length ? (
-              <>
-                <div className="cart-shipping-meter">
-                  <div className="meter-text">
-                    <span>
-                      {cartTotal >= 100000
-                        ? '🎉 Pesanan memenuhi syarat pengantaran prioritas!'
-                        : `Tambah ${money(Math.max(0, 100000 - cartTotal))} lagi untuk layanan prioritas!`}
-                    </span>
-                  </div>
-                  <div className="meter-bar-track">
-                    <div
-                      className="meter-bar-fill"
-                      style={{ width: `${Math.min(100, (cartTotal / 100000) * 100)}%` }}
-                    />
-                  </div>
-                </div>
-                <div className="cart-lines">
-                  {cartItems.map((item) => (
-                    <div className="cart-line" key={item.id}>
-                      <img src={item.image} alt="" />
-                      <div className="cart-line-info">
-                        <strong>{item.name}</strong>
-                        <small>
-                          {money(item.price)} / {item.unit}
-                        </small>
-                        <b>{money(item.price * item.quantity)}</b>
-                      </div>
-                      <div className="quantity-control">
-                        <button onClick={() => updateQuantity(item.id, -1)} aria-label="Kurangi">
-                          <Minus size={13} />
-                        </button>
-                        <span>{item.quantity}</span>
-                        <button onClick={() => updateQuantity(item.id, 1)} aria-label="Tambah">
-                          <Plus size={13} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="cart-summary">
-                  <div>
-                    <span>Subtotal</span>
-                    <strong>{money(cartTotal)}</strong>
-                  </div>
-                  <small>Biaya pengantaran, bila ada, dibicarakan langsung dengan admin.</small>
-                  <button
-                    className="checkout-button"
-                    onClick={() => {
-                      setCartOpen(false);
-                      setCheckoutOpen(true);
-                    }}
-                  >
-                    Lanjut ke checkout <ArrowRight size={17} />
-                  </button>
-                </div>
-              </>
-            ) : (
-              <div className="empty-state drawer-empty">
-                <ShoppingBag size={27} />
-                <h3>Keranjang masih kosong</h3>
-                <p>Yuk, pilih kebutuhan yang kamu cari.</p>
-                <button className="text-action" onClick={() => setCartOpen(false)}>
-                  Kembali belanja <ArrowRight size={15} />
-                </button>
-              </div>
-            )}
-          </aside>
-        </div>
-      )}
-
-      {selectedProduct && (
-        <div
-          className="overlay modal-overlay quick-add-overlay"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setSelectedProduct(null);
-          }}
-        >
-          <section
-            className="modal quick-add-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="quick-add-title"
-          >
-            <div className="modal-heading">
-              <div>
-                <p className="eyebrow">
-                  {currentSelectedProduct?.isActive && selectedRemainingStock > 0
-                    ? 'ATUR JUMLAH'
-                    : 'INFORMASI PRODUK'}
-                </p>
-                <h2 id="quick-add-title">
-                  {currentSelectedProduct?.isActive && selectedRemainingStock > 0
-                    ? 'Tambah ke keranjang'
-                    : 'Detail produk'}
-                </h2>
-              </div>
-              <button
-                className="icon-button"
-                onClick={() => setSelectedProduct(null)}
-                aria-label="Tutup"
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <div className="quick-add-product">
-              <img src={selectedProduct.image} alt={selectedProduct.name} />
-              <div>
-                <p className="product-category">
-                  {selectedProduct.category} <span>·</span> {selectedProduct.unit}
-                </p>
-                <h3>{selectedProduct.name}</h3>
-                <strong>{money(selectedProduct.price)}</strong>
-                <small>{selectedRemainingStock} tersedia</small>
-                <p className="quick-add-description">
-                  {selectedProduct.description || 'Deskripsi belum tersedia.'}
-                </p>
-              </div>
-            </div>
-            {currentSelectedProduct?.isActive && selectedRemainingStock > 0 ? (
-              <>
-                <label className="quantity-picker-label" htmlFor="quick-add-quantity">
-                  Jumlah yang ingin dibeli
-                </label>
-                <div className="quantity-picker">
-                  <button
-                    className="icon-button"
-                    onClick={() => setSelectedQuantity((quantity) => Math.max(1, quantity - 1))}
-                    disabled={selectedQuantity <= 1}
-                    aria-label="Kurangi jumlah"
-                  >
-                    <Minus size={17} />
-                  </button>
-                  <input
-                    id="quick-add-quantity"
-                    type="number"
-                    min="1"
-                    max={selectedRemainingStock}
-                    value={selectedQuantity}
-                    onChange={(event) => {
-                      const quantity = Number(event.target.value);
-                      setSelectedQuantity(
-                        Math.max(1, Math.min(selectedRemainingStock, Math.floor(quantity) || 1)),
-                      );
-                    }}
-                    aria-label="Jumlah barang"
-                  />
-                  <button
-                    className="icon-button"
-                    onClick={() =>
-                      setSelectedQuantity((quantity) =>
-                        Math.min(selectedRemainingStock, quantity + 1),
-                      )
-                    }
-                    disabled={selectedQuantity >= selectedRemainingStock}
-                    aria-label="Tambah jumlah"
-                  >
-                    <Plus size={17} />
-                  </button>
-                </div>
-                <div className="quantity-subtotal">
-                  <span>Subtotal</span>
-                  <strong>{money(selectedProduct.price * selectedQuantity)}</strong>
-                </div>
-              </>
-            ) : (
-              <p className="unavailable-product-note" role="status">
-                {currentSelectedProduct?.isActive
-                  ? 'Produk sedang kehabisan stok.'
-                  : 'Produk sedang tidak tersedia.'}
-              </p>
-            )}
-            <button
-              className="checkout-button"
-              onClick={addSelectedToCart}
-              disabled={
-                !currentSelectedProduct?.isActive ||
-                selectedRemainingStock < 1 ||
-                selectedQuantity > selectedRemainingStock
-              }
-            >
-              {!currentSelectedProduct?.isActive
-                ? 'Produk tidak aktif'
-                : selectedRemainingStock < 1
-                  ? 'Stok habis'
-                  : `Tambah ${selectedQuantity} barang ke keranjang`}
-              <ShoppingCart size={17} />
-            </button>
-          </section>
-        </div>
-      )}
-
       {checkoutOpen && (
         <div
           className="overlay modal-overlay"
@@ -3579,7 +3702,7 @@ function App() {
             <button
               key={id}
               type="button"
-              className={`mobile-nav-item ${page === id || (page === 'order-detail' && id === orderDetailReturnPage) ? 'active' : ''}`}
+              className={`mobile-nav-item ${page === id || ((page === 'cart' || page === 'product-detail') && id === 'shop') || (page === 'order-detail' && id === orderDetailReturnPage) ? 'active' : ''}`}
               onClick={() => setPage(id)}
             >
               <Icon size={18} />
@@ -3611,7 +3734,6 @@ function OrderCard({
   adminPhone,
   onAdvance,
   onReceive,
-  onUploadPaymentProof,
   onCustomerMarkPaid,
   onCancel,
   onRejectPayment,
@@ -3625,8 +3747,7 @@ function OrderCard({
   adminPhone: string;
   onAdvance: (order: Order) => void;
   onReceive?: (order: Order, proofPhoto: string) => void;
-  onUploadPaymentProof?: (order: Order, proofUrl: string) => void;
-  onCustomerMarkPaid?: (order: Order) => void;
+  onCustomerMarkPaid?: (order: Order, proofUrl: string) => void;
   onCancel?: (order: Order) => void;
   onRejectPayment?: (order: Order) => void;
   onViewDetails?: (order: Order) => void;
@@ -3790,14 +3911,18 @@ function OrderCard({
               </div>
               <div>
                 <strong>
-                  {order.status === 'Menunggu pembayaran'
-                    ? 'Menunggu Pembayaran Non-Tunai QRIS'
-                    : 'Bukti Pembayaran Sedang Ditinjau Admin Toko'}
+                  {order.paymentProof
+                    ? 'Bukti Pembayaran Sedang Ditinjau Admin Toko'
+                    : order.status === 'Menunggu pembayaran'
+                      ? 'Menunggu Pembayaran Non-Tunai QRIS'
+                      : 'Menunggu Konfirmasi Pesanan'}
                 </strong>
                 <p>
-                  {order.status === 'Menunggu pembayaran'
-                    ? 'Pindai kode QRIS berikut melalui BCA, Mandiri, BRI, GoPay, OVO, DANA, ShopeePay atau m-Banking apa saja.'
-                    : 'Bukti transfer sudah terkirim. Admin akan memverifikasi dan menyiapkan pesanan.'}
+                  {order.paymentProof
+                    ? 'Bukti transfer sudah dikirim. Admin akan memverifikasi dan menyiapkan pesanan.'
+                    : order.status === 'Menunggu pembayaran'
+                      ? 'Pindai kode QRIS berikut melalui BCA, Mandiri, BRI, GoPay, OVO, DANA, ShopeePay atau m-Banking apa saja.'
+                      : 'Admin akan mengonfirmasi pesanan sebelum proses pembayaran dilanjutkan.'}
                 </p>
               </div>
             </div>
@@ -3809,8 +3934,8 @@ function OrderCard({
               merchantName={merchantName}
               adminPhone={adminPhone}
               existingProof={order.paymentProof}
-              onPaymentProofUpload={(proofUrl) => onUploadPaymentProof?.(order, proofUrl)}
-              onPaymentConfirmed={() => onCustomerMarkPaid?.(order)}
+              paymentDeadlineAt={getPaymentDeadline(order)}
+              onPaymentConfirmed={(proofUrl) => onCustomerMarkPaid?.(order, proofUrl)}
             />
           </div>
         )}

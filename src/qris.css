@@ -616,6 +616,24 @@
   color: #64748b;
   line-height: 1.4;
 }
+.qris-payment-deadline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 8px;
+  color: #9a3412;
+  font-size: 12px;
+  font-weight: 700;
+}
+.qris-payment-deadline.expired {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
 .proof-upload-box {
   display: flex;
   flex-direction: column;
@@ -658,6 +676,18 @@
 }
 .manual-confirm-btn:hover {
   background: #195e3c;
+}
+.manual-confirm-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.manual-confirm-btn:disabled:hover {
+  background: #0f4a2d;
+}
+.proof-upload-hint {
+  color: #64748b;
+  font-size: 10.5px;
+  text-align: center;
 }
 .proof-preview-card {
   display: flex;
@@ -1150,6 +1180,16 @@
   background: #142219;
   border-color: #283c2e;
 }
+.app-shell[data-theme='dark'] .qris-payment-deadline {
+  background: #422006;
+  border-color: #78350f;
+  color: #fed7aa;
+}
+.app-shell[data-theme='dark'] .qris-payment-deadline.expired {
+  background: #450a0a;
+  border-color: #7f1d1d;
+  color: #fecaca;
+}
 .app-shell[data-theme='dark'] .guide-toggle-btn {
   background: #18281e;
   color: #e2e8f0;
@@ -1179,6 +1219,9 @@
   background: #18281e;
   border-color: #3b5341;
   color: #cbd5e1;
+}
+.app-shell[data-theme='dark'] .proof-upload-hint {
+  color: #94a3b8;
 }
 .app-shell[data-theme='dark'] .order-qris-highlight {
   background: #132018;

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Clock3,
   Copy,
   Download,
   ExternalLink,
@@ -27,9 +28,9 @@ interface QrisCardProps {
   merchantName?: string;
   adminPhone?: string;
   compact?: boolean;
-  onPaymentProofUpload?: (proofUrl: string) => void;
-  onPaymentConfirmed?: () => void;
+  onPaymentConfirmed?: (proofUrl: string) => void;
   existingProof?: string;
+  paymentDeadlineAt?: number;
 }
 
 export function QrisCard({
@@ -40,17 +41,42 @@ export function QrisCard({
   merchantName = 'UMI BAROKAH SHOP',
   adminPhone = '081234567890',
   compact = false,
-  onPaymentProofUpload,
   onPaymentConfirmed,
   existingProof,
+  paymentDeadlineAt,
 }: QrisCardProps) {
   const [generatedQr, setGeneratedQr] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<'ewallet' | 'm能力' | 'guide'>('ewallet');
   const [uploadingProof, setUploadingProof] = useState(false);
   const [proofError, setProofError] = useState('');
+  const [pendingProof, setPendingProof] = useState('');
   const [showFullGuide, setShowFullGuide] = useState(false);
+  const [remainingSeconds, setRemainingSeconds] = useState(() =>
+    paymentDeadlineAt === undefined
+      ? 0
+      : Math.max(0, Math.ceil((paymentDeadlineAt - Date.now()) / 1000)),
+  );
   const nmid = 'ID1020268899210';
+
+  useEffect(() => {
+    const deadlineAt = paymentDeadlineAt;
+    if (deadlineAt === undefined || existingProof) return;
+    const updateCountdown = () =>
+      setRemainingSeconds(Math.max(0, Math.ceil((deadlineAt - Date.now()) / 1000)));
+    updateCountdown();
+    const timerId = window.setInterval(updateCountdown, 1000);
+    return () => window.clearInterval(timerId);
+  }, [paymentDeadlineAt, existingProof]);
+
+  const paymentExpired =
+    paymentDeadlineAt !== undefined && !existingProof && remainingSeconds === 0;
+  const countdownHours = Math.floor(remainingSeconds / 3600);
+  const countdownMinutes = Math.floor((remainingSeconds % 3600) / 60);
+  const countdownRemainder = remainingSeconds % 60;
+  const paymentCountdown = [countdownHours, countdownMinutes, countdownRemainder]
+    .map((value) => String(value).padStart(2, '0'))
+    .join(':');
 
   // Generate dynamic QR code if custom image not provided
   useEffect(() => {
@@ -106,16 +132,22 @@ export function QrisCard({
   }
 
   async function handleProofFile(event: React.ChangeEvent<HTMLInputElement>) {
+    if (paymentExpired) {
+      setProofError('Batas waktu pembayaran telah habis. Pesanan sudah dibatalkan.');
+      return;
+    }
     const file = event.target.files?.[0];
     if (!file) return;
     setProofError('');
 
     if (!file.type.startsWith('image/')) {
       setProofError('Pilih file gambar bukti transfer.');
+      event.target.value = '';
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
       setProofError('Ukuran file maksimal 10 MB.');
+      event.target.value = '';
       return;
     }
 
@@ -131,10 +163,7 @@ export function QrisCard({
       if (!context) throw new Error('Canvas unavailable');
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-
-      if (onPaymentProofUpload) {
-        onPaymentProofUpload(dataUrl);
-      }
+      setPendingProof(dataUrl);
     } catch {
       setProofError('Gagal memproses gambar bukti bayar. Coba file lain.');
     } finally {
@@ -142,6 +171,16 @@ export function QrisCard({
       setUploadingProof(false);
       event.target.value = '';
     }
+  }
+
+  function confirmPayment() {
+    if (paymentExpired) {
+      setProofError('Batas waktu pembayaran telah habis. Pesanan sudah dibatalkan.');
+      return;
+    }
+    if (!pendingProof || uploadingProof) return;
+    onPaymentConfirmed?.(pendingProof);
+    setPendingProof('');
   }
 
   const waUrl =
@@ -272,43 +311,83 @@ export function QrisCard({
       </div>
 
       {/* Payment Proof Upload Section (if callback provided) */}
-      {onPaymentProofUpload && (
+      {onPaymentConfirmed && (
         <div className="qris-proof-section">
           <div className="proof-header">
             <div>
-              <strong>Sudah Bayar? Unggah Bukti Transfer</strong>
-              <p>Kirim tangkapan layar struk m-Banking atau E-Wallet untuk konfirmasi instan.</p>
+              <strong>Unggah Bukti Pembayaran QRIS</strong>
+              <p>
+                Pilih gambar bukti transfer, lalu klik “Saya sudah transfer” untuk mengirimkannya
+                kepada admin.
+              </p>
             </div>
           </div>
+
+          {paymentDeadlineAt !== undefined && !existingProof && (
+            <div className={`qris-payment-deadline ${paymentExpired ? 'expired' : ''}`}>
+              <Clock3 size={16} />
+              <span>
+                {paymentExpired
+                  ? 'Batas pembayaran habis. Pesanan dibatalkan dan stok dikembalikan.'
+                  : `Selesaikan pembayaran dalam ${paymentCountdown}`}
+              </span>
+            </div>
+          )}
 
           {existingProof ? (
             <div className="proof-preview-card">
               <img src={existingProof} alt="Bukti pembayaran" />
               <div className="proof-preview-info">
                 <span className="proof-status-pill">
-                  <Check size={13} /> Bukti Terkirim
+                  <Check size={13} /> Bukti Terkirim ke Admin
                 </span>
                 <small>Admin sedang meninjau pembayaran Anda.</small>
               </div>
             </div>
           ) : (
             <div className="proof-upload-box">
+              {pendingProof && (
+                <div className="proof-preview-card">
+                  <img src={pendingProof} alt="Pratinjau bukti pembayaran" />
+                  <div className="proof-preview-info">
+                    <span className="proof-status-pill">
+                      <Check size={13} /> Bukti siap dikirim
+                    </span>
+                    <small>Tekan “Saya sudah transfer” untuk mengirim bukti ke admin.</small>
+                  </div>
+                </div>
+              )}
               <label className="proof-upload-label">
                 <input
                   type="file"
                   accept="image/*"
                   className="visually-hidden"
                   onChange={handleProofFile}
-                  disabled={uploadingProof}
+                  disabled={uploadingProof || paymentExpired}
                 />
                 <ImagePlus size={18} />
-                <span>{uploadingProof ? 'Mengunggah...' : 'Pilih Foto / Screenshot Bukti'}</span>
+                <span>
+                  {paymentExpired
+                    ? 'Waktu Pembayaran Habis'
+                    : uploadingProof
+                      ? 'Memproses gambar...'
+                      : pendingProof
+                        ? 'Ganti Foto Bukti'
+                        : 'Pilih Foto / Screenshot Bukti'}
+                </span>
               </label>
-
-              {onPaymentConfirmed && (
-                <button type="button" className="manual-confirm-btn" onClick={onPaymentConfirmed}>
-                  <Check size={14} /> Saya Sudah Transfer
-                </button>
+              <button
+                type="button"
+                className="manual-confirm-btn"
+                onClick={confirmPayment}
+                disabled={!pendingProof || uploadingProof || paymentExpired}
+              >
+                <Check size={14} /> Saya sudah transfer
+              </button>
+              {!pendingProof && (
+                <small className="proof-upload-hint">
+                  Unggah gambar bukti pembayaran sebelum mengonfirmasi transfer.
+                </small>
               )}
             </div>
           )}
