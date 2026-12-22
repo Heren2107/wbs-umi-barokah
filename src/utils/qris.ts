@@ -1,6 +1,30 @@
+/**
+ * ============================================================================
+ * src/utils/qris.ts — Utilitas QRIS Standar ASPI/BI, Format Rupiah, & WA
+ * ============================================================================
+ * Berisi fungsi pembuat payload EMVCo QRIS beserta checksum CRC-16, konversi
+ * ke gambar QR, generator kartu PNG siap unduh, formatter mata uang Rupiah,
+ * serta pembentuk tautan konfirmasi manual ke WhatsApp Admin.
+ */
+
 import QRCode from 'qrcode';
 
-// CRC-16/CCITT-FALSE calculation for official Indonesian QRIS (ISO/IEC 13239)
+// ============================================================================
+// 1. Formatter Mata Uang Rupiah (IDR)
+// ============================================================================
+
+export function formatRupiah(amount: number): string {
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0,
+  }).format(amount);
+}
+
+// ============================================================================
+// 2. Perhitungan Checksum CRC-16 & Pembentukan Payload EMVCo QRIS
+// ============================================================================
+
 export function calculateCrc16(payload: string): string {
   let crc = 0xffff;
   for (let i = 0; i < payload.length; i++) {
@@ -64,9 +88,10 @@ export function generateQrisPayload(options: {
   return payload + checksum;
 }
 
-/**
- * Generates a high-quality data URL for the QR code
- */
+// ============================================================================
+// 3. Generator Gambar QR & Kartu QRIS Siap Unduh (Canvas PNG)
+// ============================================================================
+
 export async function generateQrisDataUrl(payload: string): Promise<string> {
   return QRCode.toDataURL(payload, {
     width: 480,
@@ -169,11 +194,7 @@ export async function downloadQrisImage(options: {
     ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
     ctx.fillText('TOTAL YANG HARUS DIBAYAR:', width / 2, currentY + 26);
 
-    const formattedAmount = new Intl.NumberFormat('id-ID', {
-      style: 'currency',
-      currency: 'IDR',
-      maximumFractionDigits: 0,
-    }).format(amount);
+    const formattedAmount = formatRupiah(amount);
 
     ctx.fillStyle = '#0f4429';
     ctx.font = 'bold 24px "Plus Jakarta Sans", sans-serif';
@@ -208,9 +229,10 @@ export async function downloadQrisImage(options: {
   downloadLink.click();
 }
 
-/**
- * Helper to build direct WhatsApp link with prefilled order details
- */
+// ============================================================================
+// 4. Pembentuk Tautan Chat Konfirmasi Manual WhatsApp
+// ============================================================================
+
 export function buildWhatsAppConfirmationUrl(options: {
   phone: string;
   orderId: string;
@@ -218,7 +240,6 @@ export function buildWhatsAppConfirmationUrl(options: {
   total: number;
 }): string {
   const { phone, orderId, customerName, total } = options;
-  // Format phone to international format without + or leading 0
   let cleanPhone = phone.replace(/\D/g, '');
   if (cleanPhone.startsWith('0')) {
     cleanPhone = '62' + cleanPhone.slice(1);
@@ -226,11 +247,7 @@ export function buildWhatsAppConfirmationUrl(options: {
     cleanPhone = '62' + cleanPhone;
   }
 
-  const formattedTotal = new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(total);
+  const formattedTotal = formatRupiah(total);
 
   const message = `Halo Admin Umi Barokah Shop,\n\nSaya sudah melakukan pembayaran QRIS untuk pesanan:\n- No. Pesanan: ${orderId}\n- Nama: ${customerName}\n- Total: ${formattedTotal}\n\nMohon dicek dan segera diproses ya. Terima kasih! 🙏`;
 

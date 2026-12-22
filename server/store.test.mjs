@@ -169,10 +169,55 @@ test('store API persists catalog, cart, orders, stock history, payments, and aud
     const settingsUpdate = await requestJson('/api/store/settings', {
       method: 'PUT',
       cookie: adminCookie,
-      body: { merchantName: 'UMMI BAROKAH SHOP', adminPhone: '081122334455' },
+      body: { merchantName: 'UMI BAROKAH SHOP', adminPhone: '081122334455' },
     });
     assert.equal(settingsUpdate.status, 200);
     assert.equal(settingsUpdate.json.settings.adminPhone, '081122334455');
+
+    // Admin creates, updates, and deletes category
+    const catCreate = await requestJson('/api/store/categories', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: { name: 'Snack Harian', description: 'Makanan ringan' },
+    });
+    assert.equal(catCreate.status, 201);
+    const snackCat = catCreate.json.categories.find((c) => c.name === 'Snack Harian');
+    assert.ok(snackCat);
+
+    const catUpdate = await requestJson(`/api/store/categories/${snackCat.id}`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { name: 'Camilan Harian', description: 'Aneka camilan' },
+    });
+    assert.equal(catUpdate.status, 200);
+    assert.ok(catUpdate.json.categories.some((c) => c.name === 'Camilan Harian'));
+
+    const catDelete = await requestJson(`/api/store/categories/${snackCat.id}`, {
+      method: 'DELETE',
+      cookie: adminCookie,
+    });
+    assert.equal(catDelete.status, 200);
+
+    // Admin adjusts stock with structured mode + note and edits product
+    const stockAdjust = await requestJson('/api/store/products/beras-5kg/stock', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: { mode: 'add', quantity: 5, note: 'Restock mingguan' },
+    });
+    assert.equal(stockAdjust.status, 200);
+    assert.equal(
+      stockAdjust.json.products.find((item) => item.id === 'beras-5kg').stock,
+      initialStock + 5,
+    );
+    assert.ok(stockAdjust.json.stockHistories.some((h) => h.note === 'Restock mingguan'));
+
+    const productUpdate = await requestJson('/api/store/products/beras-5kg', {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { name: 'Beras pulen premium', price: 75000, unit: '5 kg' },
+    });
+    assert.equal(productUpdate.status, 200);
+    assert.equal(productUpdate.json.products.find((item) => item.id === 'beras-5kg').price, 75000);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     authContext.database.close();

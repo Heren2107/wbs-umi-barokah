@@ -1,3 +1,16 @@
+/**
+ * ============================================================================
+ * src/App.tsx — Aplikasi Utama E-Commerce Umi Barokah Shop
+ * ============================================================================
+ * Struktur file:
+ * 1. Tipe Data & Interface (Produk, Pesanan, Pengguna, Kategori, Log)
+ * 2. Konstanta, Data Awal, & Fungsi Utilitas
+ * 3. Komponen Utama App (State, Efek Sinkronisasi API, & Handler Aksi)
+ * 4. Tampilan Halaman per Peran (Pengunjung/Pelanggan, Admin, Owner)
+ * 5. Modal Dialog (Checkout, Produk, Stok, Pembatalan, Penolakan QRIS)
+ * 6. Subkomponen Pendukung (OrderCard & SalesChart)
+ */
+
 import { startTransition, useEffect, useRef, useState } from 'react';
 import {
   ArrowDownRight,
@@ -11,7 +24,6 @@ import {
   CircleHelp,
   Clock3,
   ClipboardList,
-  CreditCard,
   Download,
   Eye,
   EyeOff,
@@ -20,7 +32,6 @@ import {
   Heart,
   ImagePlus,
   MapPin,
-  MessageCircle,
   Minus,
   Moon,
   Package,
@@ -40,12 +51,17 @@ import {
   Truck,
   UserRound,
   UsersRound,
-  Wallet,
   X,
   Zap,
 } from 'lucide-react';
 import { QrisCard } from './components/QrisCard';
 import { QrisModal } from './components/QrisModal';
+import { compressImageFile } from './utils/image';
+import { formatRupiah } from './utils/qris';
+
+// ============================================================================
+// 1. Tipe Data & Interface
+// ============================================================================
 
 type Page =
   | 'shop'
@@ -119,6 +135,37 @@ interface Order {
   createdAt: string;
 }
 
+interface CategoryItem {
+  id: number;
+  name: string;
+  description: string;
+}
+
+interface StockHistoryItem {
+  id: number;
+  productId: string;
+  productName: string;
+  userName: string;
+  orderId?: string;
+  changeType: string;
+  quantity: number;
+  stockBefore: number;
+  stockAfter: number;
+  note: string;
+  createdAt?: string;
+}
+
+interface AuditLogItem {
+  id: number;
+  userName: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  details: string;
+  ipAddress: string;
+  createdAt?: string;
+}
+
 interface AuthUser {
   id: number;
   displayName: string;
@@ -135,6 +182,10 @@ interface AuthResponse {
   users?: AuthUser[];
   error?: string;
 }
+
+// ============================================================================
+// 2. Konstanta, Data Awal Katalog, & Utilitas Aplikasi
+// ============================================================================
 
 const mapUrl = 'https://share.google/KEx1LBMOWt8WlvomY';
 const productImages = {
@@ -221,8 +272,7 @@ const startingProducts: Product[] = [
   },
 ];
 
-const categories = [
-  'Semua',
+const defaultCategoryNames = [
   'Sembako',
   'Makanan Instan',
   'Minuman',
@@ -233,14 +283,32 @@ const categoryAliases: Record<string, string[]> = {
   'Makanan Instan': ['Makanan', 'Makanan Instan'],
   'Kebutuhan Rumah': ['Rumah tangga', 'Kebutuhan Rumah'],
 };
-const money = (amount: number) =>
-  new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(amount);
+const money = formatRupiah;
 const productsPerPage = 12;
 const paymentDeadlineDuration = 24 * 60 * 60 * 1000;
+
+/** Menghitung daftar produk terlaris berdasarkan total unit terjual dan omzet. */
+function computeTopSellingProducts(orderList: Order[], limit = 5) {
+  return Array.from(
+    orderList
+      .flatMap((order) => order.items)
+      .reduce((map, item) => {
+        const current = map.get(item.productId) ?? {
+          productId: item.productId,
+          name: item.name,
+          quantity: 0,
+          revenue: 0,
+        };
+        current.quantity += item.quantity;
+        current.revenue += item.price * item.quantity;
+        map.set(item.productId, current);
+        return map;
+      }, new Map<string, { productId: string; name: string; quantity: number; revenue: number }>())
+      .values(),
+  )
+    .sort((a, b) => b.quantity - a.quantity || b.revenue - a.revenue)
+    .slice(0, limit);
+}
 
 function getPaymentDeadline(order: Order): number {
   return order.paymentDeadlineAt
@@ -279,6 +347,7 @@ function canAccessPage(role: UserRole, page: Page): boolean {
       page === 'admin' ||
       page === 'admin-products' ||
       page === 'admin-orders' ||
+      page === 'owner-reports' ||
       page === 'accounts'
     );
   return page === 'owner' || page === 'owner-reports';
@@ -300,6 +369,10 @@ function loadData<T>(key: string, fallback: T): T {
   }
 }
 
+// ============================================================================
+// 3. Komponen Utama App (State, Sinkronisasi Database, & Handler Aksi)
+// ============================================================================
+
 function App() {
   const [page, setPageState] = useState<Page>('shop');
   const [pendingPage, setPendingPage] = useState<Page | null>(null);
@@ -318,8 +391,13 @@ function App() {
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [authConfirmPassword, setAuthConfirmPassword] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadData('umi-theme', 'light'));
+  const [categoriesList, setCategoriesList] = useState<CategoryItem[]>(() =>
+    defaultCategoryNames.map((name, index) => ({ id: index + 1, name, description: '' })),
+  );
   const [products, setProducts] = useState<Product[]>(startingProducts);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [stockHistories, setStockHistories] = useState<StockHistoryItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [qrisImage, setQrisImage] = useState<string>('');
   const [storeReady, setStoreReady] = useState(false);
   const [cart, setCart] = useState<Record<string, number>>({});
@@ -336,9 +414,22 @@ function App() {
   const [catalogPage, setCatalogPage] = useState(1);
   const [hideOutOfStock, setHideOutOfStock] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [checkoutNote, setCheckoutNote] = useState('');
   const [addProductOpen, setAddProductOpen] = useState(false);
-  const [editingDescriptionProduct, setEditingDescriptionProduct] = useState<Product | null>(null);
-  const [editingProductDescription, setEditingProductDescription] = useState('');
+  const [newProductImageData, setNewProductImageData] = useState('');
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [editProductName, setEditProductName] = useState('');
+  const [editProductCategory, setEditProductCategory] = useState('');
+  const [editProductPrice, setEditProductPrice] = useState('');
+  const [editProductUnit, setEditProductUnit] = useState('');
+  const [editProductImage, setEditProductImage] = useState('');
+  const [editProductDescription, setEditProductDescription] = useState('');
+  const [stockModalProduct, setStockModalProduct] = useState<Product | null>(null);
+  const [stockMode, setStockMode] = useState<'add' | 'subtract' | 'set'>('add');
+  const [stockAmount, setStockAmount] = useState('1');
+  const [stockNote, setStockNote] = useState('');
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryDescription, setNewCategoryDescription] = useState('');
   const [trackQuery, setTrackQuery] = useState('');
   const [historyQuery, setHistoryQuery] = useState('');
   const [selectedOrderId, setSelectedOrderId] = useState('');
@@ -346,18 +437,25 @@ function App() {
     'tracking',
   );
   const [adminCategory, setAdminCategory] = useState('Semua');
+  const [adminOrderStatus, setAdminOrderStatus] = useState('Semua');
+  const [adminOrderPayment, setAdminOrderPayment] = useState('Semua');
+  const [adminOrderDate, setAdminOrderDate] = useState('');
+  const [adminOrderQuery, setAdminOrderQuery] = useState('');
+  const [adminCancelOrderTarget, setAdminCancelOrderTarget] = useState<Order | null>(null);
+  const [adminCancelReason, setAdminCancelReason] = useState('');
   const [rejectionOrder, setRejectionOrder] = useState<Order | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [customRejectionReason, setCustomRejectionReason] = useState('');
   const [reportFrom, setReportFrom] = useState('');
   const [reportTo, setReportTo] = useState('');
+  const [reportPaymentFilter, setReportPaymentFilter] = useState<'Semua' | PaymentMethod>('Semua');
   const [customer, setCustomer] = useState('');
   const [phone, setPhone] = useState('');
   const [service, setService] = useState('Ambil di toko');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryAddressOpen, setDeliveryAddressOpen] = useState(false);
   const [adminPhone, setAdminPhone] = useState<string>('081234567890');
-  const [merchantName, setMerchantName] = useState<string>('UMMI BAROKAH SHOP');
+  const [merchantName, setMerchantName] = useState<string>('UMI BAROKAH SHOP');
   const [qrisModalOpen, setQrisModalOpen] = useState(false);
   const [payment, setPayment] = useState<PaymentMethod>('Tunai');
   const [qrisUploadError, setQrisUploadError] = useState('');
@@ -468,8 +566,13 @@ function App() {
       const response = await fetch('/api/store/bootstrap');
       if (!response.ok) return;
       const data = await response.json();
+      if (Array.isArray(data.categories) && data.categories.length > 0) {
+        setCategoriesList(data.categories);
+      }
       if (Array.isArray(data.products)) setProducts(data.products);
       if (Array.isArray(data.orders)) setOrders(data.orders);
+      if (Array.isArray(data.stockHistories)) setStockHistories(data.stockHistories);
+      if (Array.isArray(data.auditLogs)) setAuditLogs(data.auditLogs);
       if (data.settings) {
         setQrisImage(data.settings.qrisImage ?? '');
         if (data.settings.adminPhone) setAdminPhone(data.settings.adminPhone);
@@ -601,6 +704,8 @@ function App() {
       setShowLoginPassword(false);
       setCart({});
       setOrders([]);
+      setStockHistories([]);
+      setAuditLogs([]);
       cartLoadedRef.current = false;
       setCheckoutOpen(false);
       setAddProductOpen(false);
@@ -788,6 +893,7 @@ function App() {
     }
   }
 
+  const categories = ['Semua', ...categoriesList.map((item) => item.name)];
   const cartCount = Object.values(cart).reduce((sum, quantity) => sum + quantity, 0);
   const cartItems = products
     .filter((product) => cart[product.id])
@@ -846,10 +952,34 @@ function App() {
   );
   const reportOrders = orders.filter((order) => {
     if (order.status !== 'Selesai') return false;
+    if (reportPaymentFilter !== 'Semua' && order.payment !== reportPaymentFilter) return false;
     const orderDate = order.createdAt.slice(0, 10);
     return (!reportFrom || orderDate >= reportFrom) && (!reportTo || orderDate <= reportTo);
   });
   const reportTotal = reportOrders.reduce((sum, order) => sum + order.total, 0);
+  const reportAverage = reportOrders.length ? Math.round(reportTotal / reportOrders.length) : 0;
+  const reportQrisOrders = reportOrders.filter((order) => order.payment === 'QRIS');
+  const reportCashOrders = reportOrders.filter((order) => order.payment === 'Tunai');
+  const topSellingProducts = computeTopSellingProducts(reportOrders);
+  const ownerTopSellingProducts = computeTopSellingProducts(
+    orders.filter((order) => order.status === 'Selesai'),
+  );
+  const adminVisibleOrders = orders.filter((order) => {
+    if (adminOrderStatus !== 'Semua' && order.status !== adminOrderStatus) return false;
+    if (adminOrderPayment !== 'Semua' && order.payment !== adminOrderPayment) return false;
+    if (adminOrderDate && order.createdAt.slice(0, 10) !== adminOrderDate) return false;
+    if (adminOrderQuery.trim()) {
+      const needle = adminOrderQuery.trim().toLowerCase();
+      if (
+        !order.id.toLowerCase().includes(needle) &&
+        !order.customer.toLowerCase().includes(needle) &&
+        !order.phone.includes(needle)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
   const adminVisibleProducts = products.filter(
     (product) =>
       adminCategory === 'Semua' ||
@@ -979,6 +1109,7 @@ function App() {
           phone,
           service,
           address: service === 'Diantar manual' ? deliveryAddress.trim() : '',
+          note: checkoutNote.trim(),
           payment,
           items: cartItems.map(({ id, quantity }) => ({ productId: id, quantity })),
         }),
@@ -992,6 +1123,7 @@ function App() {
       if (Array.isArray(result.orders)) setOrders(result.orders);
       if (Array.isArray(result.products)) setProducts(result.products);
       setCart({});
+      setCheckoutNote('');
       setCheckoutOpen(false);
       setTrackQuery(result.order?.id ?? '');
       setPage('tracking');
@@ -1012,11 +1144,14 @@ function App() {
       return;
     }
     try {
-      const response = await fetch(`/api/store/orders/${encodeURIComponent(order.id)}/payment-proof`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ proofUrl }),
-      });
+      const response = await fetch(
+        `/api/store/orders/${encodeURIComponent(order.id)}/payment-proof`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ proofUrl }),
+        },
+      );
       const result = await response.json();
       if (!response.ok) {
         flash(result.error || 'Gagal mengirim bukti pembayaran.');
@@ -1129,35 +1264,20 @@ function App() {
     const file = input.files?.[0];
     if (!file) return;
     setQrisUploadError('');
-    if (!file.type.startsWith('image/')) {
-      setQrisUploadError('Pilih file QRIS dengan format gambar.');
-      input.value = '';
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      setQrisUploadError('Ukuran gambar maksimal 2 MB.');
-      input.value = '';
-      return;
-    }
-
-    let bitmap: ImageBitmap | undefined;
     try {
-      bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 1000 / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('Canvas is unavailable');
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const nextImage = canvas.toDataURL('image/jpeg', 0.92);
+      const nextImage = await compressImageFile(file, {
+        maxDimension: 1000,
+        quality: 0.92,
+        label: 'QRIS',
+      });
       setQrisImage(nextImage);
       const ok = await saveStoreSettings({ qrisImage: nextImage });
       if (ok) flash('QRIS toko berhasil diperbarui.');
-    } catch {
-      setQrisUploadError('Gambar QRIS tidak dapat diproses. Coba gunakan gambar JPG atau PNG.');
+    } catch (error) {
+      setQrisUploadError(
+        error instanceof Error ? error.message : 'Gambar QRIS tidak dapat diproses.',
+      );
     } finally {
-      bitmap?.close();
       input.value = '';
     }
   }
@@ -1198,33 +1318,135 @@ function App() {
     }
   }
 
-  async function changeStock(productId: string, amount: number) {
+  async function submitStockAdjustment(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!stockModalProduct) return;
+    const quantity = Math.floor(Number(stockAmount));
+    const note = stockNote.trim();
+    if (!note) {
+      flash('Keterangan penyesuaian stok wajib diisi.');
+      return;
+    }
     try {
       const response = await fetch(
-        `/api/store/products/${encodeURIComponent(productId)}/stock`,
+        `/api/store/products/${encodeURIComponent(stockModalProduct.id)}/stock`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ delta: amount }),
+          body: JSON.stringify({ mode: stockMode, quantity, note }),
         },
       );
       const result = await response.json();
       if (!response.ok) {
-        flash(result.error || 'Gagal memperbarui stok.');
+        flash(result.error || 'Gagal menyesuaikan stok.');
         return;
       }
       if (Array.isArray(result.products)) setProducts(result.products);
+      if (Array.isArray(result.stockHistories)) setStockHistories(result.stockHistories);
+      setStockModalProduct(null);
+      setStockNote('');
+      flash('Stok produk berhasil diperbarui.');
     } catch {
       flash('Gagal menghubungi server.');
     }
   }
 
-  async function toggleProductAvailability(productId: string) {
+  async function submitAdminCancelOrder(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!adminCancelOrderTarget) return;
+    const reason = adminCancelReason.trim();
+    if (!reason) {
+      flash('Alasan pembatalan wajib diisi.');
+      return;
+    }
     try {
       const response = await fetch(
-        `/api/store/products/${encodeURIComponent(productId)}/toggle`,
-        { method: 'POST' },
+        `/api/store/orders/${encodeURIComponent(adminCancelOrderTarget.id)}/cancel`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason }),
+        },
       );
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Gagal membatalkan pesanan.');
+        return;
+      }
+      if (Array.isArray(result.orders)) setOrders(result.orders);
+      if (Array.isArray(result.products)) setProducts(result.products);
+      void refreshStore(false);
+      flash(`Pesanan ${adminCancelOrderTarget.id} dibatalkan dan stok dikembalikan.`);
+      setAdminCancelOrderTarget(null);
+      setAdminCancelReason('');
+    } catch {
+      flash('Gagal menghubungi server.');
+    }
+  }
+
+  async function createCategory(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = newCategoryName.trim();
+    if (name.length < 2) {
+      flash('Nama kategori minimal 2 karakter.');
+      return;
+    }
+    try {
+      const response = await fetch('/api/store/categories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, description: newCategoryDescription.trim() }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Gagal menambahkan kategori.');
+        return;
+      }
+      if (Array.isArray(result.categories)) setCategoriesList(result.categories);
+      setNewCategoryName('');
+      setNewCategoryDescription('');
+      flash('Kategori baru berhasil ditambahkan.');
+    } catch {
+      flash('Gagal menghubungi server.');
+    }
+  }
+
+  async function deleteCategory(categoryItem: CategoryItem) {
+    if (!window.confirm(`Hapus kategori "${categoryItem.name}"?`)) return;
+    try {
+      const response = await fetch(`/api/store/categories/${categoryItem.id}`, {
+        method: 'DELETE',
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        flash(result.error || 'Kategori tidak dapat dihapus.');
+        return;
+      }
+      if (Array.isArray(result.categories)) setCategoriesList(result.categories);
+      flash('Kategori berhasil dihapus.');
+    } catch {
+      flash('Gagal menghubungi server.');
+    }
+  }
+
+  async function compressProductImageFile(file: File, onDone: (dataUrl: string) => void) {
+    try {
+      const dataUrl = await compressImageFile(file, {
+        maxDimension: 900,
+        quality: 0.85,
+        label: 'foto produk',
+      });
+      onDone(dataUrl);
+    } catch (error) {
+      flash(error instanceof Error ? error.message : 'Foto produk tidak dapat diproses.');
+    }
+  }
+
+  async function toggleProductAvailability(productId: string) {
+    try {
+      const response = await fetch(`/api/store/products/${encodeURIComponent(productId)}/toggle`, {
+        method: 'POST',
+      });
       const result = await response.json();
       if (!response.ok) {
         flash(result.error || 'Gagal mengubah status produk.');
@@ -1237,32 +1459,35 @@ function App() {
     }
   }
 
-  async function saveProductDescription(event: React.FormEvent<HTMLFormElement>) {
+  async function saveEditedProduct(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editingDescriptionProduct) return;
-    const description = editingProductDescription.trim();
+    if (!editingProduct) return;
+    const description = editProductDescription.trim();
     if (description.length < 10 || description.length > 500) {
       flash('Deskripsi harus terdiri dari 10 sampai 500 karakter.');
       return;
     }
     try {
-      const response = await fetch(
-        `/api/store/products/${encodeURIComponent(editingDescriptionProduct.id)}`,
-        {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ description }),
-        },
-      );
+      const response = await fetch(`/api/store/products/${encodeURIComponent(editingProduct.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: editProductName.trim(),
+          category: editProductCategory,
+          price: Number(editProductPrice),
+          unit: editProductUnit.trim() || 'pcs',
+          image: editProductImage.trim() || editingProduct.image,
+          description,
+        }),
+      });
       const result = await response.json();
       if (!response.ok) {
-        flash(result.error || 'Gagal memperbarui deskripsi produk.');
+        flash(result.error || 'Gagal memperbarui produk.');
         return;
       }
       if (Array.isArray(result.products)) setProducts(result.products);
-      setEditingDescriptionProduct(null);
-      setEditingProductDescription('');
-      flash('Deskripsi produk berhasil diperbarui.');
+      setEditingProduct(null);
+      flash('Data produk berhasil diperbarui.');
     } catch {
       flash('Gagal menghubungi server.');
     }
@@ -1277,7 +1502,7 @@ function App() {
       price: Number(formData.get('price')),
       stock: Number(formData.get('stock')),
       unit: String(formData.get('unit')).trim() || 'pcs',
-      image: String(formData.get('image')).trim() || productImages.rice,
+      image: newProductImageData || String(formData.get('image')).trim() || productImages.rice,
       description: String(formData.get('description')).trim(),
     };
     try {
@@ -1292,12 +1517,18 @@ function App() {
         return;
       }
       if (Array.isArray(result.products)) setProducts(result.products);
+      setNewProductImageData('');
       setAddProductOpen(false);
+      void refreshStore(false);
       flash('Produk berhasil ditambahkan.');
     } catch {
       flash('Gagal menghubungi server.');
     }
   }
+
+  // ==========================================================================
+  // 4. Konfigurasi Menu Navigasi & Render Halaman Utama
+  // ==========================================================================
 
   const navItems: { id: Page; label: string; icon: typeof Store }[] =
     user?.role === 'customer'
@@ -1312,6 +1543,7 @@ function App() {
             { id: 'admin', label: 'Dashboard', icon: SlidersHorizontal },
             { id: 'admin-products', label: 'Produk', icon: Package },
             { id: 'admin-orders', label: 'Pesanan', icon: ClipboardList },
+            { id: 'owner-reports', label: 'Laporan', icon: Download },
             { id: 'accounts', label: 'Pengguna', icon: UsersRound },
             { id: 'profile', label: 'Profil', icon: UserRound },
           ]
@@ -1343,13 +1575,13 @@ function App() {
               if (user) setPage(homePage);
               else setPage('shop');
             }}
-            aria-label="Ummi Barokah Shop, ke beranda"
+            aria-label="Umi Barokah Shop, ke beranda"
           >
             <span className="brand-mark">
               <ShoppingBasket size={23} strokeWidth={2.2} />
             </span>
             <span className="brand-copy">
-              <strong>Ummi Barokah</strong>
+              <strong>Umi Barokah</strong>
               <small>SHOP · BELANJA DEKAT</small>
             </span>
           </button>
@@ -1432,6 +1664,7 @@ function App() {
       <main
         className={`main-content ${showingAuth ? `auth-main ${authMode === 'register' ? 'register-main' : ''}` : ''}`}
       >
+        {/* --- Halaman Registrasi & Login --- */}
         {showingAuth &&
           (authMode === 'register' ? (
             <section className="auth-card register-card" aria-labelledby="register-title">
@@ -1547,13 +1780,13 @@ function App() {
                   Kembali melihat katalog
                 </button>
               </div>
-              <aside className="register-brand-panel" aria-label="Ummi Barokah">
+              <aside className="register-brand-panel" aria-label="Umi Barokah">
                 <div className="register-brand-lockup">
                   <span className="register-brand-icon">
                     <ShoppingBasket size={34} strokeWidth={2.2} />
                   </span>
                   <span>
-                    Ummi
+                    Umi
                     <br />
                     Barokah
                   </span>
@@ -1640,6 +1873,7 @@ function App() {
               </button>
             </section>
           ))}
+        {/* --- Halaman Detail Produk --- */}
         {!showingAuth && page === 'product-detail' && currentSelectedProduct && (
           <section className="page-section product-detail-page">
             <button
@@ -1752,6 +1986,7 @@ function App() {
             </div>
           </section>
         )}
+        {/* --- Halaman Beranda & Katalog Produk --- */}
         {!showingAuth && page === 'shop' && (
           <>
             <section className="welcome-row">
@@ -1912,16 +2147,16 @@ function App() {
                           <Heart size={17} />
                         </button>
                         <span
-                          className={`stock-tag ${product.stock < 6 ? 'low' : ''} ${
+                          className={`stock-tag ${product.stock > 0 && product.stock < 5 ? 'low' : ''} ${
                             !product.isActive || product.stock === 0 ? 'unavailable' : ''
                           }`}
                         >
                           {!product.isActive
                             ? 'Tidak aktif'
                             : product.stock === 0
-                              ? 'Stok habis'
-                              : product.stock < 6
-                                ? 'Stok terbatas'
+                              ? 'Stok Habis'
+                              : product.stock < 5
+                                ? `Menipis · Sisa ${product.stock}`
                                 : product.category}
                         </span>
                       </div>
@@ -2049,6 +2284,7 @@ function App() {
           </>
         )}
 
+        {/* --- Halaman Keranjang Belanja --- */}
         {user?.role === 'customer' && page === 'cart' && (
           <section className="page-section cart-page">
             <div className="page-heading">
@@ -2137,6 +2373,7 @@ function App() {
           </section>
         )}
 
+        {/* --- Halaman Pelacakan & Riwayat Pesanan Pelanggan --- */}
         {user && page === 'tracking' && (
           <section className="page-section tracking-page">
             <div className="page-heading">
@@ -2334,6 +2571,7 @@ function App() {
           </section>
         )}
 
+        {/* --- Halaman Profil & Ganti Password Pengguna --- */}
         {user && page === 'profile' && (
           <section className="page-section profile-page">
             <div className="page-heading">
@@ -2470,6 +2708,7 @@ function App() {
           </section>
         )}
 
+        {/* --- Halaman Kelola Pengguna & Audit Log (Admin) --- */}
         {user?.role === 'admin' && page === 'accounts' && (
           <section className="page-section admin-page">
             <div className="page-heading">
@@ -2627,9 +2866,57 @@ function App() {
                 <div className="table-empty">Belum ada akun.</div>
               )}
             </div>
+            <div className="admin-block">
+              <div className="block-heading">
+                <div>
+                  <p className="eyebrow">KEAMANAN &amp; PELACAKAN</p>
+                  <h2>
+                    Audit log aktivitas <span>{auditLogs.length}</span>
+                  </h2>
+                </div>
+              </div>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>WAKTU</th>
+                      <th>PENGGUNA</th>
+                      <th>AKTIVITAS</th>
+                      <th>ENTITAS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditLogs.slice(0, 25).map((log) => (
+                      <tr key={log.id}>
+                        <td>
+                          {log.createdAt
+                            ? new Date(log.createdAt).toLocaleString('id-ID', {
+                                dateStyle: 'short',
+                                timeStyle: 'short',
+                              })
+                            : '-'}
+                        </td>
+                        <td>{log.userName}</td>
+                        <td>
+                          <span className="table-category">{log.action}</span>
+                        </td>
+                        <td>
+                          {log.entityType || '-'}
+                          {log.entityId ? ` #${log.entityId}` : ''}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {auditLogs.length === 0 && (
+                <div className="table-empty">Belum ada aktivitas tercatat.</div>
+              )}
+            </div>
           </section>
         )}
 
+        {/* --- Ruang Kerja Admin (Dashboard, Produk/Kategori/Stok, Pesanan) --- */}
         {user?.role === 'admin' && ['admin', 'admin-products', 'admin-orders'].includes(page) && (
           <section className="page-section admin-page">
             <div className="page-heading">
@@ -2673,10 +2960,10 @@ function App() {
                   </small>
                 </div>
                 <div>
-                  <span>STOK MENIPIS</span>
-                  <strong>{products.filter((product) => product.stock < 6).length}</strong>
+                  <span>STOK MENIPIS / HABIS</span>
+                  <strong>{products.filter((product) => product.stock < 5).length}</strong>
                   <small>
-                    <ArrowDownRight size={13} /> Di bawah 6 unit
+                    <ArrowDownRight size={13} /> Di bawah 5 unit
                   </small>
                 </div>
                 <div>
@@ -2806,10 +3093,15 @@ function App() {
                             <td>{money(product.price)}</td>
                             <td>
                               <span
-                                className={`stock-number ${product.stock < 6 ? 'warning' : ''}`}
+                                className={`stock-number ${product.stock < 5 ? 'warning' : ''}`}
                               >
                                 {product.stock}
                               </span>
+                              {product.stock === 0 ? (
+                                <small className="stock-status-pill empty">Habis</small>
+                              ) : product.stock < 5 ? (
+                                <small className="stock-status-pill low">Menipis</small>
+                              ) : null}
                             </td>
                             <td>
                               <span
@@ -2821,20 +3113,17 @@ function App() {
                             </td>
                             <td>
                               <div className="product-admin-actions">
-                                <div className="stock-controls">
-                                  <button
-                                    onClick={() => changeStock(product.id, -1)}
-                                    aria-label={`Kurangi stok ${product.name}`}
-                                  >
-                                    <Minus size={14} />
-                                  </button>
-                                  <button
-                                    onClick={() => changeStock(product.id, 1)}
-                                    aria-label={`Tambah stok ${product.name}`}
-                                  >
-                                    <Plus size={14} />
-                                  </button>
-                                </div>
+                                <button
+                                  className="quiet-button"
+                                  onClick={() => {
+                                    setStockModalProduct(product);
+                                    setStockMode('add');
+                                    setStockAmount('1');
+                                    setStockNote('');
+                                  }}
+                                >
+                                  Sesuaikan stok
+                                </button>
                                 <button
                                   className="quiet-button"
                                   onClick={() => toggleProductAvailability(product.id)}
@@ -2844,11 +3133,16 @@ function App() {
                                 <button
                                   className="quiet-button"
                                   onClick={() => {
-                                    setEditingDescriptionProduct(product);
-                                    setEditingProductDescription(product.description);
+                                    setEditingProduct(product);
+                                    setEditProductName(product.name);
+                                    setEditProductCategory(product.category);
+                                    setEditProductPrice(String(product.price));
+                                    setEditProductUnit(product.unit);
+                                    setEditProductImage(product.image);
+                                    setEditProductDescription(product.description);
                                   }}
                                 >
-                                  Edit deskripsi
+                                  Edit produk
                                 </button>
                               </div>
                             </td>
@@ -2979,6 +3273,113 @@ function App() {
                     </p>
                   )}
                 </div>
+                <div className="admin-block">
+                  <div className="block-heading">
+                    <div>
+                      <p className="eyebrow">PENGELOMPOKAN</p>
+                      <h2>
+                        Kelola kategori <span>{categoriesList.length}</span>
+                      </h2>
+                    </div>
+                  </div>
+                  <form className="inline-category-form" onSubmit={createCategory}>
+                    <input
+                      required
+                      minLength={2}
+                      maxLength={60}
+                      value={newCategoryName}
+                      onChange={(event) => setNewCategoryName(event.target.value)}
+                      placeholder="Nama kategori baru"
+                    />
+                    <input
+                      maxLength={255}
+                      value={newCategoryDescription}
+                      onChange={(event) => setNewCategoryDescription(event.target.value)}
+                      placeholder="Deskripsi singkat (opsional)"
+                    />
+                    <button className="primary-button" type="submit">
+                      <Plus size={15} /> Tambah kategori
+                    </button>
+                  </form>
+                  <div className="category-chip-grid">
+                    {categoriesList.map((item) => {
+                      const usedCount = products.filter(
+                        (product) => product.category.toLowerCase() === item.name.toLowerCase(),
+                      ).length;
+                      return (
+                        <div className="category-manage-chip" key={item.id}>
+                          <div>
+                            <strong>{item.name}</strong>
+                            <small>{usedCount} produk</small>
+                          </div>
+                          <button
+                            type="button"
+                            className="quiet-button"
+                            disabled={usedCount > 0}
+                            title={
+                              usedCount > 0
+                                ? 'Kategori yang masih digunakan produk tidak dapat dihapus'
+                                : 'Hapus kategori'
+                            }
+                            onClick={() => void deleteCategory(item)}
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="admin-block">
+                  <div className="block-heading">
+                    <div>
+                      <p className="eyebrow">RIWAYAT INVENTARIS</p>
+                      <h2>
+                        Riwayat perubahan stok <span>{stockHistories.length}</span>
+                      </h2>
+                    </div>
+                  </div>
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>WAKTU</th>
+                          <th>PRODUK</th>
+                          <th>JENIS</th>
+                          <th>PERUBAHAN</th>
+                          <th>KETERANGAN</th>
+                          <th>OLEH</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {stockHistories.slice(0, 20).map((history) => (
+                          <tr key={history.id}>
+                            <td>
+                              {history.createdAt
+                                ? new Date(history.createdAt).toLocaleString('id-ID', {
+                                    dateStyle: 'short',
+                                    timeStyle: 'short',
+                                  })
+                                : '-'}
+                            </td>
+                            <td>{history.productName}</td>
+                            <td>
+                              <span className="table-category">{history.changeType}</span>
+                            </td>
+                            <td>
+                              {history.stockBefore} → <strong>{history.stockAfter}</strong>
+                            </td>
+                            <td>{history.note}</td>
+                            <td>{history.userName}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {stockHistories.length === 0 && (
+                    <div className="table-empty">Belum ada riwayat perubahan stok.</div>
+                  )}
+                </div>
               </>
             )}
             {page === 'admin-orders' && (
@@ -2987,13 +3388,48 @@ function App() {
                   <div>
                     <p className="eyebrow">TRANSAKSI</p>
                     <h2>
-                      Pesanan masuk <span>{orders.length}</span>
+                      Pesanan masuk <span>{adminVisibleOrders.length}</span>
                     </h2>
                   </div>
                 </div>
-                {orders.length ? (
+                <div className="admin-order-filters">
+                  <input
+                    value={adminOrderQuery}
+                    onChange={(event) => setAdminOrderQuery(event.target.value)}
+                    placeholder="Cari no. pesanan, nama, atau telepon..."
+                  />
+                  <select
+                    aria-label="Filter status pesanan"
+                    value={adminOrderStatus}
+                    onChange={(event) => setAdminOrderStatus(event.target.value)}
+                  >
+                    <option value="Semua">Semua status</option>
+                    <option value="Menunggu pembayaran">Menunggu pembayaran</option>
+                    <option value="Menunggu konfirmasi">Menunggu konfirmasi</option>
+                    <option value="Diproses">Diproses</option>
+                    <option value="Siap diambil">Siap diambil</option>
+                    <option value="Selesai">Selesai</option>
+                    <option value="Dibatalkan">Dibatalkan</option>
+                  </select>
+                  <select
+                    aria-label="Filter metode pembayaran"
+                    value={adminOrderPayment}
+                    onChange={(event) => setAdminOrderPayment(event.target.value)}
+                  >
+                    <option value="Semua">Semua pembayaran</option>
+                    <option value="QRIS">QRIS</option>
+                    <option value="Tunai">Tunai</option>
+                  </select>
+                  <input
+                    aria-label="Filter tanggal pesanan"
+                    type="date"
+                    value={adminOrderDate}
+                    onChange={(event) => setAdminOrderDate(event.target.value)}
+                  />
+                </div>
+                {adminVisibleOrders.length ? (
                   <div className="order-list compact">
-                    {orders.map((order) => (
+                    {adminVisibleOrders.map((order) => (
                       <OrderCard
                         key={order.id}
                         order={order}
@@ -3002,14 +3438,19 @@ function App() {
                         merchantName={merchantName}
                         adminPhone={adminPhone}
                         onAdvance={advanceOrder}
+                        onReceive={markOrderReceived}
                         onRejectPayment={setRejectionOrder}
+                        onAdminCancel={(targetOrder) => {
+                          setAdminCancelOrderTarget(targetOrder);
+                          setAdminCancelReason('');
+                        }}
                       />
                     ))}
                   </div>
                 ) : (
                   <div className="table-empty">
                     <ClipboardList size={22} />
-                    <span>Belum ada pesanan masuk.</span>
+                    <span>Tidak ada pesanan yang sesuai filter.</span>
                   </div>
                 )}
               </div>
@@ -3017,6 +3458,7 @@ function App() {
           </section>
         )}
 
+        {/* --- Halaman Dashboard Owner --- */}
         {user?.role === 'owner' && page === 'owner' && (
           <section className="page-section owner-page">
             <div className="page-heading">
@@ -3136,6 +3578,32 @@ function App() {
                 </div>
               </section>
             </div>
+            <section className="owner-panel top-products-panel">
+              <div className="panel-title">
+                <div>
+                  <p className="eyebrow">PERFORMA PRODUK</p>
+                  <h2>Produk terlaris</h2>
+                </div>
+              </div>
+              {ownerTopSellingProducts.length > 0 ? (
+                <div className="top-products-list">
+                  {ownerTopSellingProducts.map((item, index) => (
+                    <div className="top-product-row" key={item.productId}>
+                      <span className="top-product-rank">#{index + 1}</span>
+                      <div>
+                        <strong>{item.name}</strong>
+                        <small>{item.quantity} terjual</small>
+                      </div>
+                      <strong>{money(item.revenue)}</strong>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="table-empty">
+                  <span>Belum ada produk terjual dari pesanan selesai.</span>
+                </div>
+              )}
+            </section>
             <div className="owner-panel recent-panel">
               <div className="panel-title">
                 <div>
@@ -3168,15 +3636,16 @@ function App() {
           </section>
         )}
 
-        {user?.role === 'owner' && page === 'owner-reports' && (
+        {/* --- Halaman Laporan Penjualan (Owner & Admin) --- */}
+        {(user?.role === 'owner' || user?.role === 'admin') && page === 'owner-reports' && (
           <section className="page-section owner-page sales-report-page">
             <div className="page-heading">
               <div>
                 <p className="eyebrow">LAPORAN USAHA</p>
                 <h1>Laporan penjualan</h1>
                 <p className="page-subtitle">
-                  Penjualan dari pesanan yang telah selesai. Pilih rentang tanggal untuk melihat
-                  atau mengekspor laporan.
+                  Penjualan dari pesanan yang telah selesai. Pilih rentang tanggal dan metode
+                  pembayaran untuk melihat atau mengekspor laporan.
                 </p>
               </div>
               <span className="heading-icon blue">
@@ -3202,8 +3671,21 @@ function App() {
                   onChange={(event) => setReportTo(event.target.value)}
                 />
               </label>
+              <label className="form-label">
+                Metode pembayaran
+                <select
+                  value={reportPaymentFilter}
+                  onChange={(event) =>
+                    setReportPaymentFilter(event.target.value as 'Semua' | PaymentMethod)
+                  }
+                >
+                  <option value="Semua">Semua metode</option>
+                  <option value="QRIS">QRIS</option>
+                  <option value="Tunai">Tunai</option>
+                </select>
+              </label>
               <button className="primary-button" onClick={exportSalesToExcel}>
-                <Download size={15} /> Ekspor Excel (.csv)
+                <Download size={15} /> Ekspor CSV / Excel
               </button>
               <button className="quiet-button" onClick={() => window.print()}>
                 <Printer size={15} /> Cetak / Simpan PDF
@@ -3211,7 +3693,7 @@ function App() {
             </div>
             <div className="sales-report-print-area">
               <div className="print-report-heading">
-                <h1>Laporan Penjualan · Ummi Barokah Shop</h1>
+                <h1>Laporan Penjualan · Umi Barokah Shop</h1>
                 <p>
                   {reportFrom || reportTo
                     ? `${reportFrom || 'Awal'} s.d. ${reportTo || 'Sekarang'}`
@@ -3228,14 +3710,33 @@ function App() {
                   <strong>{reportOrders.length}</strong>
                 </div>
                 <div>
-                  <span>Periode</span>
+                  <span>Rata-rata pesanan</span>
+                  <strong>{money(reportAverage)}</strong>
+                </div>
+                <div>
+                  <span>QRIS / Tunai</span>
                   <strong>
-                    {reportFrom || reportTo
-                      ? `${reportFrom || 'Awal'} s.d. ${reportTo || 'Sekarang'}`
-                      : 'Semua tanggal'}
+                    {reportQrisOrders.length} / {reportCashOrders.length}
                   </strong>
                 </div>
               </div>
+              {topSellingProducts.length > 0 && (
+                <div className="report-top-products">
+                  <h3>Produk terlaris periode ini</h3>
+                  <div className="top-products-list">
+                    {topSellingProducts.map((item, index) => (
+                      <div className="top-product-row" key={item.productId}>
+                        <span className="top-product-rank">#{index + 1}</span>
+                        <div>
+                          <strong>{item.name}</strong>
+                          <small>{item.quantity} unit terjual</small>
+                        </div>
+                        <strong>{money(item.revenue)}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="table-wrap">
                 <table className="data-table sales-report-table">
                   <thead>
@@ -3290,6 +3791,9 @@ function App() {
         </footer>
       )}
 
+      {/* ====================================================================
+          5. Modal Dialog (Checkout, Produk, Stok, Pembatalan, Penolakan QRIS)
+         ==================================================================== */}
       {checkoutOpen && (
         <div
           className="overlay modal-overlay"
@@ -3398,6 +3902,15 @@ function App() {
                   </label>
                 </div>
               </fieldset>
+              <label className="form-label">
+                Catatan pesanan <span className="optional">opsional</span>
+                <input
+                  maxLength={255}
+                  value={checkoutNote}
+                  onChange={(event) => setCheckoutNote(event.target.value)}
+                  placeholder="Contoh: Bungkus terpisah atau titip di teras"
+                />
+              </label>
               <div className="checkout-total">
                 <span>Total belanja</span>
                 <strong>{money(cartTotal)}</strong>
@@ -3446,12 +3959,12 @@ function App() {
               <div className="form-row">
                 <label className="form-label">
                   Kategori
-                  <select name="category">
-                    <option>Sembako</option>
-                    <option>Makanan Instan</option>
-                    <option>Minuman</option>
-                    <option>Kebutuhan Rumah</option>
-                    <option>Bumbu Dapur</option>
+                  <select name="category" defaultValue={categoriesList[0]?.name ?? 'Sembako'}>
+                    {categoriesList.map((item) => (
+                      <option key={item.id} value={item.name}>
+                        {item.name}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="form-label">
@@ -3470,8 +3983,16 @@ function App() {
                 </label>
               </div>
               <label className="form-label">
-                URL foto <span className="optional">opsional</span>
+                Foto produk (URL atau unggah maks. 2 MB) <span className="optional">opsional</span>
                 <input name="image" type="url" placeholder="https://..." />
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    if (file) void compressProductImageFile(file, setNewProductImageData);
+                  }}
+                />
               </label>
               <label className="form-label">
                 Deskripsi produk
@@ -3491,51 +4012,211 @@ function App() {
         </div>
       )}
 
-      {editingDescriptionProduct && (
+      {editingProduct && (
         <div
           className="overlay modal-overlay"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) {
-              setEditingDescriptionProduct(null);
-              setEditingProductDescription('');
+              setEditingProduct(null);
             }
           }}
         >
-          <section className="modal address-modal" role="dialog" aria-modal="true">
+          <section className="modal product-modal" role="dialog" aria-modal="true">
             <div className="modal-heading">
               <div>
-                <p className="eyebrow">INFORMASI PRODUK</p>
-                <h2>Edit deskripsi</h2>
-                <p className="page-subtitle">{editingDescriptionProduct.name}</p>
+                <p className="eyebrow">INVENTARIS TOKO</p>
+                <h2>Edit produk</h2>
+                <p className="page-subtitle">{editingProduct.name}</p>
               </div>
               <button
                 className="icon-button"
-                onClick={() => {
-                  setEditingDescriptionProduct(null);
-                  setEditingProductDescription('');
-                }}
+                onClick={() => setEditingProduct(null)}
                 aria-label="Tutup"
               >
                 <X size={20} />
               </button>
             </div>
-            <form className="auth-form" onSubmit={saveProductDescription}>
+            <form className="auth-form" onSubmit={saveEditedProduct}>
+              <label className="form-label">
+                Nama produk
+                <input
+                  required
+                  maxLength={120}
+                  value={editProductName}
+                  onChange={(event) => setEditProductName(event.target.value)}
+                />
+              </label>
+              <div className="form-row">
+                <label className="form-label">
+                  Kategori
+                  <select
+                    value={editProductCategory}
+                    onChange={(event) => setEditProductCategory(event.target.value)}
+                  >
+                    {categoriesList.map((item) => (
+                      <option key={item.id} value={item.name}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="form-label">
+                  Satuan
+                  <input
+                    maxLength={30}
+                    value={editProductUnit}
+                    onChange={(event) => setEditProductUnit(event.target.value)}
+                  />
+                </label>
+              </div>
+              <label className="form-label">
+                Harga (Rp)
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={editProductPrice}
+                  onChange={(event) => setEditProductPrice(event.target.value)}
+                />
+              </label>
+              <label className="form-label">
+                URL atau unggah foto baru (maks. 2 MB)
+                <input
+                  value={editProductImage.startsWith('data:') ? '' : editProductImage}
+                  onChange={(event) => setEditProductImage(event.target.value)}
+                  placeholder="https://..."
+                />
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    if (file) void compressProductImageFile(file, setEditProductImage);
+                  }}
+                />
+              </label>
               <label className="form-label">
                 Deskripsi produk
                 <textarea
-                  autoFocus
                   required
                   minLength={10}
                   maxLength={500}
-                  rows={5}
-                  value={editingProductDescription}
-                  onChange={(event) => setEditingProductDescription(event.target.value)}
+                  rows={4}
+                  value={editProductDescription}
+                  onChange={(event) => setEditProductDescription(event.target.value)}
                   placeholder="Jelaskan kualitas, manfaat, atau detail produk"
                 />
               </label>
               <small className="page-subtitle">Masukkan 10 sampai 500 karakter.</small>
               <button className="checkout-button" type="submit">
-                Simpan deskripsi
+                Simpan perubahan produk
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {stockModalProduct && (
+        <div
+          className="overlay modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setStockModalProduct(null);
+          }}
+        >
+          <section className="modal address-modal" role="dialog" aria-modal="true">
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">KELOLA STOK</p>
+                <h2>Sesuaikan stok</h2>
+                <p className="page-subtitle">
+                  {stockModalProduct.name} (Stok saat ini: {stockModalProduct.stock})
+                </p>
+              </div>
+              <button
+                className="icon-button"
+                onClick={() => setStockModalProduct(null)}
+                aria-label="Tutup"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <form className="auth-form" onSubmit={submitStockAdjustment}>
+              <label className="form-label">
+                Jenis penyesuaian
+                <select
+                  value={stockMode}
+                  onChange={(event) =>
+                    setStockMode(event.target.value as 'add' | 'subtract' | 'set')
+                  }
+                >
+                  <option value="add">Tambah stok (Restock)</option>
+                  <option value="subtract">Kurangi stok (Penjualan toko / rusak)</option>
+                  <option value="set">Atur ulang jumlah stok</option>
+                </select>
+              </label>
+              <label className="form-label">
+                {stockMode === 'set' ? 'Stok baru' : 'Jumlah'}
+                <input
+                  type="number"
+                  required
+                  min={stockMode === 'set' ? 0 : 1}
+                  value={stockAmount}
+                  onChange={(event) => setStockAmount(event.target.value)}
+                />
+              </label>
+              <label className="form-label">
+                Keterangan
+                <input
+                  required
+                  maxLength={255}
+                  value={stockNote}
+                  onChange={(event) => setStockNote(event.target.value)}
+                  placeholder="Contoh: Restock supplier atau koreksi stok"
+                />
+              </label>
+              <button className="checkout-button" type="submit">
+                Simpan penyesuaian stok
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {adminCancelOrderTarget && (
+        <div
+          className="overlay modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setAdminCancelOrderTarget(null);
+          }}
+        >
+          <section className="modal address-modal" role="dialog" aria-modal="true">
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">KELOLA PESANAN</p>
+                <h2>Batalkan pesanan {adminCancelOrderTarget.id}</h2>
+              </div>
+              <button
+                className="icon-button"
+                onClick={() => setAdminCancelOrderTarget(null)}
+                aria-label="Tutup"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <form className="auth-form" onSubmit={submitAdminCancelOrder}>
+              <label className="form-label">
+                Alasan pembatalan
+                <textarea
+                  required
+                  rows={3}
+                  maxLength={255}
+                  value={adminCancelReason}
+                  onChange={(event) => setAdminCancelReason(event.target.value)}
+                  placeholder="Jelaskan alasan pembatalan pesanan (stok akan otomatis dikembalikan)"
+                />
+              </label>
+              <button className="checkout-button reject-confirm-button" type="submit">
+                Batalkan pesanan &amp; kembalikan stok
               </button>
             </form>
           </section>
@@ -3776,6 +4457,10 @@ function App() {
   );
 }
 
+// ============================================================================
+// 6. Subkomponen Pendukung: OrderCard (Kartu Pesanan) & SalesChart (Grafik)
+// ============================================================================
+
 function OrderCard({
   order,
   admin,
@@ -3787,6 +4472,7 @@ function OrderCard({
   onReceive,
   onCustomerMarkPaid,
   onCancel,
+  onAdminCancel,
   onRejectPayment,
   onViewDetails,
 }: {
@@ -3800,6 +4486,7 @@ function OrderCard({
   onReceive?: (order: Order, proofPhoto: string) => void;
   onCustomerMarkPaid?: (order: Order, proofUrl: string) => void;
   onCancel?: (order: Order) => void;
+  onAdminCancel?: (order: Order) => void;
   onRejectPayment?: (order: Order) => void;
   onViewDetails?: (order: Order) => void;
 }) {
@@ -3823,33 +4510,17 @@ function OrderCard({
     const file = input.files?.[0];
     if (!file) return;
     setUploadError('');
-    if (!file.type.startsWith('image/')) {
-      setUploadError('Pilih file foto dengan format gambar.');
-      input.value = '';
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      setUploadError('Ukuran foto maksimal 2 MB.');
-      input.value = '';
-      return;
-    }
-
     setUploading(true);
-    let bitmap: ImageBitmap | undefined;
     try {
-      bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('Canvas is unavailable');
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      onReceive?.(order, canvas.toDataURL('image/jpeg', 0.78));
-    } catch {
-      setUploadError('Foto tidak dapat diproses. Coba gunakan foto JPG atau PNG.');
+      const dataUrl = await compressImageFile(file, {
+        maxDimension: 1280,
+        quality: 0.78,
+        label: 'foto bukti penerimaan',
+      });
+      onReceive?.(order, dataUrl);
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : 'Foto tidak dapat diproses.');
     } finally {
-      bitmap?.close();
       input.value = '';
       setUploading(false);
     }
@@ -3934,12 +4605,38 @@ function OrderCard({
           </small>
           <small>{order.items.map((item) => `${item.name} ×${item.quantity}`).join(', ')}</small>
           {order.address && <small className="order-address">Alamat antar: {order.address}</small>}
+          {order.note && <small className="order-note">Catatan: {order.note}</small>}
         </div>
         <div className="order-card-total">
-          <small>Total pesanan · {order.payment}</small>
+          <small>
+            Total pesanan · {order.payment}
+            {order.paymentStatus ? ` (${order.paymentStatus})` : ''}
+          </small>
           <strong>{money(order.total)}</strong>
         </div>
       </div>
+
+      {order.statusHistory && order.statusHistory.length > 0 && (
+        <details className="order-timeline-details">
+          <summary>Linimasa riwayat status ({order.statusHistory.length})</summary>
+          <ul className="order-timeline-list">
+            {order.statusHistory.map((item, index) => (
+              <li key={`${item.toStatus}-${index}`}>
+                <strong>{item.toStatus}</strong>
+                {item.reason && <span> · {item.reason}</span>}
+                {item.createdAt && (
+                  <small>
+                    {new Date(item.createdAt).toLocaleString('id-ID', {
+                      dateStyle: 'short',
+                      timeStyle: 'short',
+                    })}
+                  </small>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       {order.paymentRejectionReason && !admin && (
         <div className="payment-rejection-notice" role="status">
@@ -4009,31 +4706,45 @@ function OrderCard({
         </a>
       )}
 
-      {admin && (
+      {admin && !['Selesai', 'Dibatalkan'].includes(order.status) && (
         <div className="admin-order-actions">
-          <button
-            className="order-action"
-            onClick={() => onAdvance(order)}
-            disabled={
-              order.payment === 'QRIS' &&
-              ['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status) &&
-              !order.paymentProof &&
-              !(order.service === 'Diantar manual' && !order.deliveryConfirmed)
-            }
-          >
-            {order.service === 'Diantar manual' &&
-            !order.deliveryConfirmed &&
-            order.status === 'Menunggu konfirmasi'
-              ? 'Konfirmasi pesanan'
-              : order.payment === 'QRIS' &&
+          {!(order.status === 'Siap diambil' && order.service === 'Ambil di toko') &&
+            !(order.status === 'Diproses' && order.service === 'Diantar manual') && (
+              <button
+                className="order-action"
+                onClick={() => onAdvance(order)}
+                disabled={
+                  order.payment === 'QRIS' &&
                   ['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status) &&
-                  !order.paymentProof
-                ? 'Menunggu bukti pembayaran'
-                : order.payment === 'QRIS' && order.status.startsWith('Menunggu')
-                  ? 'Verifikasi pembayaran QRIS'
-                  : (nextAction[order.status] ?? 'Proses Pesanan')}{' '}
-            <ChevronRight size={14} />
-          </button>
+                  !order.paymentProof &&
+                  !(order.service === 'Diantar manual' && !order.deliveryConfirmed)
+                }
+              >
+                {order.service === 'Diantar manual' &&
+                !order.deliveryConfirmed &&
+                order.status === 'Menunggu konfirmasi'
+                  ? 'Konfirmasi pesanan'
+                  : order.payment === 'QRIS' &&
+                      ['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status) &&
+                      !order.paymentProof
+                    ? 'Menunggu bukti pembayaran'
+                    : order.payment === 'QRIS' && order.status.startsWith('Menunggu')
+                      ? 'Verifikasi pembayaran QRIS'
+                      : (nextAction[order.status] ?? 'Proses Pesanan')}{' '}
+                <ChevronRight size={14} />
+              </button>
+            )}
+          {((order.service === 'Ambil di toko' && order.status === 'Siap diambil') ||
+            (order.service === 'Diantar manual' && order.status === 'Diproses')) &&
+            onReceive && (
+              <button
+                type="button"
+                className="order-action receive-action"
+                onClick={() => onReceive(order, '')}
+              >
+                <Check size={14} /> Tandai selesai{order.payment === 'Tunai' ? ' (Lunas)' : ''}
+              </button>
+            )}
           {order.payment === 'QRIS' &&
             order.paymentProof &&
             order.status === 'Menunggu konfirmasi' && (
@@ -4045,6 +4756,15 @@ function OrderCard({
                 <X size={14} /> Tolak bukti
               </button>
             )}
+          {onAdminCancel && (
+            <button
+              type="button"
+              className="order-action cancel-order-action"
+              onClick={() => onAdminCancel(order)}
+            >
+              <X size={14} /> Batalkan
+            </button>
+          )}
         </div>
       )}
 

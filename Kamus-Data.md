@@ -1,122 +1,237 @@
 # 4.2 Kamus Data
 
-Dokumen ini menjelaskan entitas, atribut, tipe data, dan ketentuan penyimpanan yang digunakan pada Umi Barokah Shop. Kamus data disusun berdasarkan implementasi aplikasi saat ini, bukan rancangan database yang belum diterapkan.
+Dokumen ini menjelaskan entitas, atribut, tipe data, dan ketentuan penyimpanan yang digunakan pada **Umi Barokah Shop** sesuai implementasi aktual database (`server/db-schema.mjs`, `server/auth-sqlite.mjs`, dan `server/auth-neon.mjs`).
 
 ## Ruang Lingkup Penyimpanan
 
-- **Akun pengguna dan sesi login** disimpan di database: SQLite untuk server lokal dan Neon PostgreSQL untuk deployment Vercel.
-- **Produk, pesanan, pengaturan toko, dan preferensi tampilan** disimpan di `localStorage` browser dalam bentuk JSON. Data tersebut belum tersinkron antarperangkat atau antarbrowser.
-- **Keranjang belanja** hanya disimpan sementara di state aplikasi dan tidak bertahan setelah aplikasi dimuat ulang.
-- Nama tipe pada tabel mencantumkan tipe aplikasi JavaScript/TypeScript dan, jika relevan, tipe kolom database. Tipe database dapat berbeda antara SQLite dan Neon.
-- `id` pengguna merupakan kunci utama database. ID produk dan pesanan merupakan string yang dibuat oleh aplikasi. Item pesanan tersimpan di dalam pesanan, bukan sebagai tabel tersendiri.
+- **Seluruh data akun, sesi, katalog, keranjang, pesanan, pembayaran, riwayat stok, riwayat status, audit log, dan pengaturan toko** disimpan di database relasional: **SQLite** untuk server lokal (`data/umi-barokah.sqlite`) dan **Neon PostgreSQL** untuk deployment Vercel.
+- **Preferensi tema antarmuka (`light`/`dark`)** disimpan secara lokal di `localStorage` browser dengan kunci `umi-theme`.
+- Seluruh tabel bisnis dibuat otomatis saat server/Vercel pertama kali berjalan, lengkap dengan data awal (*seed*): 5 kategori, 6 produk, dan pengaturan toko bawaan.
+- Nominal uang dinyatakan sebagai bilangan bulat dalam **Rupiah (IDR)** tanpa pecahan.
 
-## Detail Pesanan
+---
 
-Detail produk yang dibeli disimpan sebagai elemen array `items` di dalam entitas **Pesanan**.
+## 1. Pengguna (`users`)
 
-| Atribut     | Tipe Data                 | Deskripsi dan Ketentuan                                                                                           |
-| ----------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `productId` | `string` / `TEXT`         | ID produk saat pesanan dibuat. Mengacu secara logis pada `Produk.id`, tetapi tidak memiliki foreign key database. |
-| `name`      | `string` / `TEXT`         | Nama produk saat transaksi; disimpan sebagai snapshot agar rincian pesanan tetap terbaca.                         |
-| `quantity`  | `number` / bilangan bulat | Jumlah unit yang dibeli. Nilai minimal 1.                                                                         |
-| `price`     | `number` / bilangan bulat | Harga satuan produk saat transaksi dalam rupiah; disimpan sebagai snapshot.                                       |
+Menyimpan akun Pelanggan, Admin, dan Owner beserta peran dan status akun. Password tidak pernah disimpan sebagai teks biasa.
 
-## Keranjang Belanja
+| Atribut                        | Tipe Data                                              | Deskripsi dan Ketentuan                                                                                                                           |
+| ------------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                           | SQLite `INTEGER`, Neon `BIGINT` (PK)                   | Kunci utama yang dibuat otomatis.                                                                                                                 |
+| `display_name` (`displayName`) | `TEXT` / `VARCHAR`                                     | Nama yang ditampilkan. Panjang 2–80 karakter.                                                                                                     |
+| `login_id` (`loginId`)         | `TEXT` (UQ, case-insensitive)                          | Username untuk login. Panjang 3–32 karakter; hanya huruf, angka, titik, garis bawah, atau tanda hubung.                                           |
+| `password_hash`                | `TEXT`                                                 | Hash password dengan salt menggunakan `scrypt`. Tidak pernah dikirim ke antarmuka.                                                                |
+| `role`                         | `TEXT`                                                 | Peran akun: `customer`, `admin`, atau `owner`. Dibatasi oleh `CHECK` di database.                                                                 |
+| `phone`                        | `TEXT` / `null` (UQ)                                   | Nomor telepon yang dinormalisasi menjadi digit (unik jika diisi). Registrasi 8–15 digit; profil/admin 10–15 digit.                                |
+| `email`                        | `TEXT` / `null` (UQ, case-insensitive)                 | Alamat email valid, maksimal 254 karakter.                                                                                                        |
+| `address`                      | `TEXT`                                                 | Alamat pelanggan, maksimal 500 karakter. Default string kosong.                                                                                   |
+| `is_active` (`isActive`)       | SQLite `INTEGER` (`0`/`1`), Neon `BOOLEAN`             | Status akun aktif. Akun nonaktif tidak dapat login atau memakai sesi. Default aktif.                                                              |
+| `created_at` (`createdAt`)     | SQLite `TEXT`, Neon `TIMESTAMPTZ`                      | Waktu pembuatan akun. Default dibuat oleh database.                                                                                               |
 
-Keranjang direpresentasikan sebagai objek `Record<string, number>` di state aplikasi dan tidak disimpan di database maupun `localStorage`.
+---
 
-| Atribut             | Tipe Data                 | Deskripsi dan Ketentuan                                              |
-| ------------------- | ------------------------- | -------------------------------------------------------------------- |
-| `productId` (kunci) | `string`                  | ID produk yang dipilih.                                              |
-| `quantity` (nilai)  | `number` / bilangan bulat | Jumlah produk di keranjang; dibatasi oleh stok produk yang tersedia. |
+## 2. Sesi Login (`sessions`)
 
-## Pengaturan Toko
-
-Pengaturan berikut disimpan terpisah di `localStorage`.
-
-| Atribut        | Tipe Data | Kunci Penyimpanan   | Deskripsi dan Ketentuan                                                                                           |
-| -------------- | --------- | ------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `adminPhone`   | `string`  | `umi-admin-phone`   | Nomor WhatsApp admin untuk konfirmasi pembayaran.                                                                 |
-| `merchantName` | `string`  | `umi-merchant-name` | Nama usaha yang ditampilkan pada informasi QRIS.                                                                  |
-| `qrisImage`    | `string`  | `umi-qris-image`    | Gambar QRIS khusus dalam bentuk data URL gambar; string kosong berarti memakai QRIS digital yang dibuat aplikasi. |
-
-## Pengguna
-
-Data akun disimpan pada tabel `users`. Nama kolom database menggunakan `snake_case`; API mengubah sebagian atribut menjadi `camelCase`. Password tidak pernah disimpan sebagai teks biasa.
-
-| Atribut                        | Tipe Data                                              | Deskripsi dan Ketentuan                                                                                                                          |
-| ------------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `id`                           | `number` / SQLite `INTEGER`, Neon `BIGINT`             | Kunci utama yang dibuat otomatis.                                                                                                                |
-| `display_name` (`displayName`) | `string` / `TEXT`                                      | Nama yang ditampilkan. Panjang 2–80 karakter.                                                                                                    |
-| `login_id` (`loginId`)         | `string` / `TEXT`                                      | Username untuk login; unik tanpa membedakan huruf besar/kecil. Username 3–32 karakter, hanya huruf, angka, titik, garis bawah, dan tanda hubung. |
-| `password_hash`                | `string` / `TEXT`                                      | Hash password dengan salt menggunakan `scrypt`; bukan password asli dan tidak dikirim dalam objek pengguna publik.                               |
-| `role`                         | `string` / `TEXT`                                      | Peran akun: `customer`, `admin`, atau `owner`. Dibatasi oleh `CHECK` pada database.                                                              |
-| `phone`                        | `string` atau `null` / `TEXT`                          | Nomor telepon yang dinormalisasi menjadi digit dan unik jika diisi. Validasi panjang berbeda menurut alur pendaftaran; maksimal 15 digit.        |
-| `email`                        | `string` atau `null` / `TEXT`                          | Alamat email; unik tanpa membedakan huruf besar/kecil jika diisi. Maksimal 254 karakter dan harus berformat email.                               |
-| `address`                      | `string` / `TEXT`                                      | Alamat pelanggan, maksimal 500 karakter. Default string kosong; alamat akun staf tidak digunakan.                                                |
-| `is_active` (`isActive`)       | `boolean` / SQLite `INTEGER` (`0`/`1`), Neon `BOOLEAN` | Status akun aktif. Akun nonaktif tidak dapat menggunakan sesi. Default aktif.                                                                    |
-| `created_at` (`createdAt`)     | `string` / SQLite `TEXT`, Neon `TIMESTAMPTZ`           | Waktu pembuatan akun. Nilai default dibuat oleh database.                                                                                        |
-
-## Pesanan
-
-Pesanan disimpan di `localStorage` dengan kunci `umi-orders`. Riwayat dan lacak pesanan merupakan tampilan/filter dari data pesanan ini, bukan entitas atau tabel terpisah.
-
-| Atribut                  | Tipe Data                          | Deskripsi dan Ketentuan                                                                                                                      |
-| ------------------------ | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                     | `string` / `TEXT`                  | Nomor pesanan dengan format awalan `UB-`.                                                                                                    |
-| `customer`               | `string` / `TEXT`                  | Nama pelanggan yang dicatat saat checkout.                                                                                                   |
-| `phone`                  | `string` / `TEXT`                  | Nomor telepon pelanggan saat checkout; menjadi salinan pada pesanan, bukan relasi ke `users.id`.                                             |
-| `service`                | `string` / `TEXT`                  | Metode layanan: `Ambil di toko` atau `Diantar manual`.                                                                                       |
-| `address`                | `string` atau tidak ada / `TEXT`   | Alamat tujuan; digunakan untuk pengantaran manual.                                                                                           |
-| `payment`                | `string` / `TEXT`                  | Metode pembayaran: `QRIS` atau `Tunai`.                                                                                                      |
-| `items`                  | `OrderItem[]` / array JSON         | Daftar rincian barang yang dibeli; strukturnya dijelaskan pada entitas **Detail Pesanan**.                                                   |
-| `subtotal`               | `number` / bilangan bulat          | Jumlah harga seluruh barang sebelum biaya pengantaran. Nilai dalam rupiah.                                                                   |
-| `deliveryConfirmed`      | `boolean`                          | Penanda bahwa detail pengantaran manual telah dikonfirmasi.                                                                                  |
-| `total`                  | `number` / bilangan bulat          | Total pesanan dalam rupiah.                                                                                                                  |
-| `status`                 | `string` / `TEXT`                  | Status: `Menunggu pembayaran`, `Menunggu konfirmasi`, `Diproses`, `Siap diambil`, `Selesai`, atau `Dibatalkan`.                              |
-| `paymentProof`           | `string` atau tidak ada / data URL | Gambar bukti pembayaran QRIS yang diunggah pelanggan. Dihapus jika bukti ditolak.                                                            |
-| `paymentRejectionReason` | `string` atau tidak ada / `TEXT`   | Alasan admin menolak bukti pembayaran; ditampilkan kepada pelanggan.                                                                         |
-| `paymentDeadlineAt`      | `string` atau tidak ada / ISO 8601 | Batas pembayaran QRIS, satu jam setelah pesanan dibuat. Jika bukti belum dikirim hingga batas ini, pesanan dibatalkan dan stok dikembalikan. |
-| `paymentVerifiedAt`      | `string` atau tidak ada / ISO 8601 | Waktu admin memverifikasi pembayaran QRIS dan memindahkan pesanan ke status diproses.                                                        |
-| `proofPhoto`             | `string` atau tidak ada / data URL | Foto bukti penerimaan pesanan dari pelanggan.                                                                                                |
-| `createdAt`              | `string` / ISO 8601                | Waktu pesanan dibuat, misalnya `2026-12-01T10:00:00.000Z`.                                                                                   |
-
-## Preferensi Tampilan
-
-Disimpan di `localStorage` dengan kunci `umi-theme`.
-
-| Atribut | Tipe Data | Deskripsi dan Ketentuan              |
-| ------- | --------- | ------------------------------------ |
-| `theme` | `string`  | Tema antarmuka: `light` atau `dark`. |
-
-## Produk
-
-Produk disimpan di `localStorage` dengan kunci `umi-products`.
-
-| Atribut       | Tipe Data                    | Deskripsi dan Ketentuan                                                                                         |
-| ------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `id`          | `string` / `TEXT`            | ID unik produk. Produk awal menggunakan ID tetap dan produk baru diberi ID oleh aplikasi.                       |
-| `name`        | `string` / `TEXT`            | Nama produk. Wajib diisi.                                                                                       |
-| `category`    | `string` / `TEXT`            | Kategori produk: `Sembako`, `Makanan Instan`, `Minuman`, `Kebutuhan Rumah`, atau `Bumbu Dapur`.                 |
-| `price`       | `number` / bilangan bulat    | Harga jual satuan dalam rupiah. Form produk mensyaratkan nilai minimal 1.                                       |
-| `stock`       | `number` / bilangan bulat    | Jumlah stok tersedia. Form produk menerima nilai mulai dari 0; perubahan stok tidak boleh membuat stok negatif. |
-| `unit`        | `string` / `TEXT`            | Satuan atau ukuran produk, misalnya `1 kg` atau `1 pcs`. Default `pcs` jika kosong.                             |
-| `image`       | `string` / URL atau data URL | Sumber gambar produk.                                                                                           |
-| `description` | `string` / `TEXT`            | Deskripsi produk, maksimal 500 karakter. Deskripsi yang diedit harus terdiri dari 10–500 karakter.              |
-| `isActive`    | `boolean`                    | Status ketersediaan produk di katalog. Produk nonaktif tidak dapat dibeli.                                      |
-
-## Sesi Login
-
-Sesi disimpan pada tabel `sessions`. Token sesi asli berada pada cookie HTTP-only; database hanya menyimpan hash token.
+Token sesi asli berada pada cookie HTTP-only (`umi_session`); database hanya menyimpan hash token.
 
 | Atribut      | Tipe Data                                  | Deskripsi dan Ketentuan                                                                  |
 | ------------ | ------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `token_hash` | `string` / `TEXT`                          | Hash SHA-256 token sesi; kunci utama. Token asli tidak disimpan pada tabel.              |
-| `user_id`    | `number` / SQLite `INTEGER`, Neon `BIGINT` | ID pengguna pemilik sesi. Foreign key ke `users.id`; sesi dihapus saat pengguna dihapus. |
-| `expires_at` | `number` / `INTEGER` atau `BIGINT`         | Waktu kedaluwarsa dalam milidetik Unix. Masa berlaku sesi adalah 7 hari.                 |
+| `token_hash` | `TEXT` (PK)                                | Hash SHA-256 token sesi. Token asli tidak disimpan di database.                          |
+| `user_id`    | SQLite `INTEGER`, Neon `BIGINT` (FK)       | Pemilik sesi; mengacu ke `users.id` (`ON DELETE CASCADE`).                               |
+| `expires_at` | SQLite `INTEGER`, Neon `BIGINT`            | Waktu kedaluwarsa dalam milidetik Unix. Masa berlaku sesi adalah 7 hari.                 |
 
-## Catatan Implementasi
+---
 
-- **Audit Log belum tersedia** sebagai tabel atau entitas tersimpan. Perubahan data dan aktivitas pengguna belum dicatat sebagai log audit.
-- Data produk, pesanan, serta pengaturan toko di browser tidak otomatis dibagikan antarperangkat. Data tersebut perlu dipindahkan ke API dan database server jika akan digunakan bersama oleh beberapa admin.
-- Tipe `number` untuk harga dan jumlah merepresentasikan bilangan bulat pada penggunaan saat ini; nominal uang dinyatakan dalam rupiah tanpa pecahan.
+## 3. Kategori (`categories`)
+
+Pengelompokan produk untuk filter katalog.
+
+| Atribut       | Tipe Data                                  | Deskripsi dan Ketentuan                                                                 |
+| ------------- | ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `id`          | SQLite `INTEGER`, Neon `BIGINT` (PK)       | Kunci utama otomatis.                                                                   |
+| `name`        | `TEXT` / `VARCHAR(60)` (UQ)                | Nama kategori unik (tanpa membedakan huruf besar/kecil). Default: `Sembako`, `Makanan Instan`, `Minuman`, `Kebutuhan Rumah`, `Bumbu Dapur`. |
+| `description` | `TEXT` / `VARCHAR(255)`                    | Deskripsi singkat kategori.                                                             |
+| `created_at`  | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu data dibuat.                                                                      |
+| `updated_at`  | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu data terakhir diubah.                                                             |
+
+---
+
+## 4. Produk (`products`)
+
+Data katalog produk toko.
+
+| Atribut       | Tipe Data                                  | Deskripsi dan Ketentuan                                                                 |
+| ------------- | ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `id`          | `TEXT` / `VARCHAR(64)` (PK)                | ID unik produk (slug tetap untuk produk awal, atau `produk-<timestamp>-<hex>`).         |
+| `category_id` | SQLite `INTEGER`, Neon `BIGINT` (FK)       | Mengacu ke `categories.id`.                                                             |
+| `name`        | `TEXT` / `VARCHAR(120)`                    | Nama produk (2–120 karakter).                                                           |
+| `description` | `TEXT` / `VARCHAR(500)`                    | Deskripsi produk (10–500 karakter jika diisi/diedit).                                   |
+| `price`       | `INTEGER`                                  | Harga jual satuan dalam Rupiah (`CHECK (price > 0)`).                                   |
+| `stock`       | `INTEGER`                                  | Stok tersedia (`CHECK (stock >= 0)`). Stok 0 = habis; di bawah 5 = menipis.             |
+| `unit`        | `TEXT` / `VARCHAR(30)`                     | Satuan/ukuran produk (mis. `5 kg`, `1 pcs`). Default `pcs`.                             |
+| `image_path`  | `TEXT`                                     | URL gambar atau data URL gambar produk.                                                 |
+| `is_active`   | SQLite `INTEGER` (`0`/`1`), Neon `BOOLEAN` | Status tampil di katalog. Produk nonaktif tidak dapat dibeli. Default aktif.            |
+| `created_at`  | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu data dibuat.                                                                      |
+| `updated_at`  | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu data terakhir diubah.                                                             |
+
+---
+
+## 5. Riwayat Stok (`stock_histories`)
+
+Catatan setiap perubahan stok produk, baik dari Admin maupun transaksi pesanan otomatis.
+
+| Atribut        | Tipe Data                                  | Deskripsi dan Ketentuan                                                                 |
+| -------------- | ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `id`           | SQLite `INTEGER`, Neon `BIGINT` (PK)       | Kunci utama otomatis.                                                                   |
+| `product_id`   | `TEXT` / `VARCHAR(64)` (FK)                | Mengacu ke `products.id` (`ON DELETE CASCADE`).                                         |
+| `user_id`      | SQLite `INTEGER`, Neon `BIGINT` (FK, null) | Pelaku perubahan (`users.id`); `NULL` jika otomatis oleh sistem.                        |
+| `order_id`     | `TEXT` / `VARCHAR(20)` (null)              | ID pesanan terkait jika perubahan berasal dari checkout/pembatalan.                     |
+| `change_type`  | `TEXT` / `VARCHAR(20)`                     | Jenis: `add`, `subtract`, `order_placed`, atau `order_cancelled`.                       |
+| `quantity`     | `INTEGER`                                  | Jumlah unit berubah (`CHECK (quantity > 0)`).                                           |
+| `stock_before` | `INTEGER`                                  | Jumlah stok sebelum perubahan (`>= 0`).                                                 |
+| `stock_after`  | `INTEGER`                                  | Jumlah stok sesudah perubahan (`>= 0`).                                                 |
+| `note`         | `TEXT` / `VARCHAR(255)`                    | Keterangan/alasan perubahan stok.                                                       |
+| `created_at`   | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu pencatatan.                                                                       |
+
+---
+
+## 6. Keranjang (`carts`) dan Item Keranjang (`cart_items`)
+
+Keranjang belanja pelanggan yang tersimpan persisten di database.
+
+### `carts`
+
+| Atribut      | Tipe Data                                    | Deskripsi dan Ketentuan                                       |
+| ------------ | -------------------------------------------- | ------------------------------------------------------------- |
+| `id`         | SQLite `INTEGER`, Neon `BIGINT` (PK)         | Kunci utama otomatis.                                         |
+| `user_id`    | SQLite `INTEGER`, Neon `BIGINT` (FK, UQ)     | Pemilik keranjang (`users.id`); 1 pelanggan = 1 keranjang.    |
+| `created_at` | SQLite `TEXT`, Neon `TIMESTAMPTZ`            | Waktu dibuat.                                                 |
+| `updated_at` | SQLite `TEXT`, Neon `TIMESTAMPTZ`            | Waktu terakhir diperbarui.                                    |
+
+### `cart_items`
+
+| Atribut      | Tipe Data                                  | Deskripsi dan Ketentuan                                       |
+| ------------ | ------------------------------------------ | ------------------------------------------------------------- |
+| `id`         | SQLite `INTEGER`, Neon `BIGINT` (PK)       | Kunci utama otomatis.                                         |
+| `cart_id`    | SQLite `INTEGER`, Neon `BIGINT` (FK)       | Mengacu ke `carts.id` (`ON DELETE CASCADE`).                  |
+| `product_id` | `TEXT` / `VARCHAR(64)` (FK)                | Mengacu ke `products.id` (`UNIQUE (cart_id, product_id)`).    |
+| `quantity`   | `INTEGER`                                  | Jumlah unit di keranjang (`> 0`, dibatasi stok tersedia).     |
+| `created_at` | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu dibuat.                                                 |
+| `updated_at` | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu terakhir diperbarui.                                    |
+
+---
+
+## 7. Pesanan (`orders`)
+
+Data induk setiap transaksi pembelian pelanggan.
+
+| Atribut              | Tipe Data                                  | Deskripsi dan Ketentuan                                                                 |
+| -------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `id`                 | `TEXT` / `VARCHAR(20)` (PK)                | Nomor pesanan unik berawalan `UB-` (mis. `UB-204107`).                                  |
+| `user_id`            | SQLite `INTEGER`, Neon `BIGINT` (FK, null) | Pelanggan pemilik pesanan (`users.id`, `ON DELETE SET NULL`).                           |
+| `recipient_name`     | `TEXT` / `VARCHAR(80)`                     | Salinan nama penerima saat checkout.                                                    |
+| `recipient_phone`    | `TEXT` / `VARCHAR(15)`                     | Salinan nomor telepon penerima saat checkout.                                           |
+| `fulfillment_type`   | `TEXT` / `VARCHAR(30)`                     | Metode layanan: `Ambil di toko` atau `Diantar manual`.                                  |
+| `address`            | `TEXT` / `VARCHAR(500)`                    | Alamat tujuan (wajib jika `Diantar manual`).                                            |
+| `note`               | `TEXT` / `VARCHAR(255)`                    | Catatan pesanan opsional.                                                               |
+| `payment_method`     | `TEXT` / `VARCHAR(5)`                      | Metode pembayaran: `QRIS` atau `Tunai` (`CHECK`).                                       |
+| `subtotal`           | `INTEGER`                                  | Jumlah harga seluruh barang dalam Rupiah (`>= 0`).                                      |
+| `delivery_confirmed` | SQLite `INTEGER` (`0`/`1`), Neon `BOOLEAN` | Penanda pengantaran manual telah dikonfirmasi Admin.                                    |
+| `total_amount`       | `INTEGER`                                  | Total tagihan pesanan dalam Rupiah (`>= 0`).                                            |
+| `status`             | `TEXT` / `VARCHAR(30)`                     | Status: `Menunggu pembayaran`, `Menunggu konfirmasi`, `Diproses`, `Siap diambil`, `Selesai`, atau `Dibatalkan`. |
+| `proof_photo`        | `TEXT`                                     | Foto bukti penerimaan barang (data URL gambar, maks. 2 MB) saat selesai.                |
+| `payment_deadline`   | SQLite `TEXT`, Neon `TIMESTAMPTZ` (null)   | Batas pembayaran QRIS (**24 jam** setelah pesanan dibuat); otomatis batal jika lewat.   |
+| `created_at`         | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu pesanan dibuat.                                                                   |
+| `updated_at`         | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu perubahan status terakhir.                                                        |
+
+---
+
+## 8. Detail Pesanan (`order_items`)
+
+Rincian produk dalam setiap pesanan (snapshot harga & nama saat transaksi).
+
+| Atribut        | Tipe Data                                  | Deskripsi dan Ketentuan                                  |
+| -------------- | ------------------------------------------ | -------------------------------------------------------- |
+| `id`           | SQLite `INTEGER`, Neon `BIGINT` (PK)       | Kunci utama otomatis.                                    |
+| `order_id`     | `TEXT` / `VARCHAR(20)` (FK)                | Mengacu ke `orders.id` (`ON DELETE CASCADE`).            |
+| `product_id`   | `TEXT` / `VARCHAR(64)`                     | ID produk saat pesanan dibuat.                           |
+| `product_name` | `TEXT` / `VARCHAR(120)`                    | Snapshot nama produk saat transaksi.                     |
+| `unit_price`   | `INTEGER`                                  | Snapshot harga satuan saat transaksi (Rupiah).           |
+| `quantity`     | `INTEGER`                                  | Jumlah unit dibeli (`> 0`).                              |
+| `subtotal`     | `INTEGER`                                  | `unit_price * quantity`.                                 |
+
+---
+
+## 9. Pembayaran (`payments`)
+
+Catatan pembayaran dan verifikasi untuk setiap pesanan (relasi 1:1 dengan `orders`).
+
+| Atribut            | Tipe Data                                  | Deskripsi dan Ketentuan                                                                 |
+| ------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `id`               | SQLite `INTEGER`, Neon `BIGINT` (PK)       | Kunci utama otomatis.                                                                   |
+| `order_id`         | `TEXT` / `VARCHAR(20)` (FK, UQ)            | Mengacu ke `orders.id` (`ON DELETE CASCADE`).                                           |
+| `method`           | `TEXT` / `VARCHAR(5)`                      | `QRIS` atau `Tunai` (`CHECK`).                                                          |
+| `amount`           | `INTEGER`                                  | Nominal pembayaran dalam Rupiah (`>= 0`).                                               |
+| `status`           | `TEXT` / `VARCHAR(25)`                     | `Belum Dibayar`, `Menunggu Verifikasi`, `Lunas`, atau `Ditolak`.                        |
+| `proof_path`       | `TEXT`                                     | Bukti pembayaran QRIS (data URL gambar, maks. 2 MB). Dikosongkan jika ditolak.          |
+| `payment_note`     | `TEXT` / `VARCHAR(255)`                    | Catatan pembayaran opsional dari pelanggan.                                             |
+| `proof_uploaded_at`| SQLite `TEXT`, Neon `TIMESTAMPTZ` (null)   | Waktu bukti diunggah.                                                                   |
+| `rejection_reason` | `TEXT` / `VARCHAR(255)`                    | Alasan penolakan bukti QRIS oleh Admin.                                                 |
+| `verified_by`      | SQLite `INTEGER`, Neon `BIGINT` (FK, null) | ID Admin yang memverifikasi/menolak (`users.id`).                                       |
+| `verified_at`      | SQLite `TEXT`, Neon `TIMESTAMPTZ` (null)   | Waktu verifikasi/penolakan.                                                             |
+| `paid_at`          | SQLite `TEXT`, Neon `TIMESTAMPTZ` (null)   | Waktu pembayaran dinyatakan lunas.                                                      |
+| `created_at`       | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu dibuat.                                                                           |
+| `updated_at`       | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu terakhir diperbarui.                                                              |
+
+---
+
+## 10. Riwayat Status Pesanan (`order_status_histories`)
+
+Linimasa perubahan status pesanan.
+
+| Atribut       | Tipe Data                                  | Deskripsi dan Ketentuan                                  |
+| ------------- | ------------------------------------------ | -------------------------------------------------------- |
+| `id`          | SQLite `INTEGER`, Neon `BIGINT` (PK)       | Kunci utama otomatis.                                    |
+| `order_id`    | `TEXT` / `VARCHAR(20)` (FK)                | Mengacu ke `orders.id` (`ON DELETE CASCADE`).            |
+| `from_status` | `TEXT` / `VARCHAR(30)` (null)              | Status sebelumnya (`NULL` untuk status awal).            |
+| `to_status`   | `TEXT` / `VARCHAR(30)`                     | Status baru pesanan.                                     |
+| `changed_by`  | SQLite `INTEGER`, Neon `BIGINT` (FK, null) | Pelaku (`users.id`), `NULL` jika otomatis oleh sistem.   |
+| `reason`      | `TEXT` / `VARCHAR(255)`                    | Keterangan/alasan perubahan status.                      |
+| `created_at`  | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu perubahan.                                         |
+
+---
+
+## 11. Audit Log (`audit_logs`)
+
+Rekaman aktivitas penting terkait produk, pesanan, pembayaran, dan kategori.
+
+| Atribut       | Tipe Data                                  | Deskripsi dan Ketentuan                                                                 |
+| ------------- | ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `id`          | SQLite `INTEGER`, Neon `BIGINT` (PK)       | Kunci utama otomatis.                                                                   |
+| `user_id`     | SQLite `INTEGER`, Neon `BIGINT` (FK, null) | Pelaku aktivitas (`users.id`), `NULL` jika oleh sistem.                                 |
+| `action`      | `TEXT` / `VARCHAR(40)`                     | Kode aksi (mis. `order_created`, `payment_approved`, `payment_rejected`, `order_cancelled`, `order_completed`, `product_created`). |
+| `entity_type` | `TEXT` / `VARCHAR(30)`                     | Nama tabel terdampak (mis. `orders`, `payments`, `products`, `categories`).             |
+| `entity_id`   | `TEXT` / `VARCHAR(64)`                     | ID data yang terdampak.                                                                 |
+| `details`     | `TEXT`                                     | Detail tambahan dalam format string JSON (kompatibel SQLite & PostgreSQL).              |
+| `ip_address`  | `TEXT` / `VARCHAR(45)`                     | Alamat IP pelaku.                                                                       |
+| `created_at`  | SQLite `TEXT`, Neon `TIMESTAMPTZ`          | Waktu kejadian.                                                                         |
+
+---
+
+## 12. Pengaturan Toko (`store_settings`)
+
+Konfigurasi toko yang tersimpan terpusat di database.
+
+| Atribut      | Tipe Data                         | Deskripsi dan Ketentuan                                                      |
+| ------------ | --------------------------------- | ---------------------------------------------------------------------------- |
+| `key`        | `TEXT` / `VARCHAR(64)` (PK)       | Kunci pengaturan: `admin_phone`, `merchant_name`, atau `qris_image`.         |
+| `value`      | `TEXT`                            | Nilai pengaturan (untuk `qris_image` berupa data URL gambar maks. 2 MB).     |
+| `updated_at` | SQLite `TEXT`, Neon `TIMESTAMPTZ` | Waktu terakhir diperbarui.                                                   |
+
+---
+
+## 13. Preferensi Tampilan (Client-Side `localStorage`)
+
+| Atribut | Tipe Data | Kunci         | Deskripsi dan Ketentuan              |
+| ------- | --------- | ------------- | ------------------------------------ |
+| `theme` | `string`  | `umi-theme`   | Tema antarmuka: `light` atau `dark`. |

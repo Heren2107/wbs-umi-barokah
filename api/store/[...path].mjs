@@ -1,3 +1,11 @@
+/**
+ * ============================================================================
+ * api/store/[...path].mjs — Entry Point Vercel Serverless untuk Data Toko
+ * ============================================================================
+ * Menangkap seluruh permintaan /api/store/* di Vercel, menggunakan koneksi
+ * Neon PostgreSQL bersama (getNeonRuntime), dan meneruskannya ke store-api.
+ */
+
 import { getNeonRuntime } from '../../server/auth-neon.mjs';
 import { createStoreHandler } from '../../server/store-api.mjs';
 

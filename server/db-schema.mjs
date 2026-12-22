@@ -1,5 +1,22 @@
+/**
+ * ============================================================================
+ * server/db-schema.mjs — Skema Tabel Bisnis & Data Awal (Seed)
+ * ============================================================================
+ * Berisi definisi DDL untuk 11 tabel operasional (SQLite & PostgreSQL Neon)
+ * serta data awal kategori, produk contoh, dan pengaturan toko.
+ */
+
+import { dbGet, dbRun } from './http-db.mjs';
+
+// ============================================================================
+// 1. Data Awal (Seed) Kategori, Produk, & Pengaturan Toko
+// ============================================================================
+
 export const defaultCategories = [
-  { name: 'Sembako', description: 'Kebutuhan pokok harian keluarga seperti beras, telur, minyak, dan gula.' },
+  {
+    name: 'Sembako',
+    description: 'Kebutuhan pokok harian keluarga seperti beras, telur, minyak, dan gula.',
+  },
   { name: 'Makanan Instan', description: 'Mie instan dan makanan siap masak praktis.' },
   { name: 'Minuman', description: 'Kopi, teh, dan aneka minuman harian.' },
   { name: 'Kebutuhan Rumah', description: 'Perlengkapan kebersihan dan kebutuhan rumah tangga.' },
@@ -14,8 +31,10 @@ export const defaultProducts = [
     price: 72000,
     stock: 18,
     unit: '5 kg',
-    image_path: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=700&q=85',
-    description: 'Beras pulen berkualitas dengan tekstur lembut dan aroma harum, cocok untuk santapan keluarga setiap hari.',
+    image_path:
+      'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=700&q=85',
+    description:
+      'Beras pulen berkualitas dengan tekstur lembut dan aroma harum, cocok untuk santapan keluarga setiap hari.',
   },
   {
     id: 'telur-1kg',
@@ -24,8 +43,10 @@ export const defaultProducts = [
     price: 28500,
     stock: 12,
     unit: '1 kg',
-    image_path: 'https://images.unsplash.com/photo-1582722872445-44dc5f7e3c8f?auto=format&fit=crop&w=700&q=85',
-    description: 'Telur ayam negeri segar dengan cangkang bersih dan kuning telur utuh, siap untuk berbagai olahan masakan.',
+    image_path:
+      'https://images.unsplash.com/photo-1582722872445-44dc5f7e3c8f?auto=format&fit=crop&w=700&q=85',
+    description:
+      'Telur ayam negeri segar dengan cangkang bersih dan kuning telur utuh, siap untuk berbagai olahan masakan.',
   },
   {
     id: 'minyak-1l',
@@ -34,8 +55,10 @@ export const defaultProducts = [
     price: 18500,
     stock: 8,
     unit: '1 liter',
-    image_path: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?auto=format&fit=crop&w=700&q=85',
-    description: 'Minyak goreng jernih yang stabil untuk menumis maupun menggoreng agar hasil masakan tetap renyah.',
+    image_path:
+      'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?auto=format&fit=crop&w=700&q=85',
+    description:
+      'Minyak goreng jernih yang stabil untuk menumis maupun menggoreng agar hasil masakan tetap renyah.',
   },
   {
     id: 'kopi-umi',
@@ -44,8 +67,10 @@ export const defaultProducts = [
     price: 18500,
     stock: 5,
     unit: '250 g',
-    image_path: 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=700&q=85',
-    description: 'Bubuk kopi panggang pilihan dengan aroma hangat dan rasa mantap untuk menemani pagi atau sore hari.',
+    image_path:
+      'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=700&q=85',
+    description:
+      'Bubuk kopi panggang pilihan dengan aroma hangat dan rasa mantap untuk menemani pagi atau sore hari.',
   },
   {
     id: 'mie-instan',
@@ -54,8 +79,10 @@ export const defaultProducts = [
     price: 3500,
     stock: 30,
     unit: '1 bungkus',
-    image_path: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?auto=format&fit=crop&w=700&q=85',
-    description: 'Mie instan kenyal dengan bumbu gurih yang praktis disiapkan kapan saja sebagai menu cepat di rumah.',
+    image_path:
+      'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?auto=format&fit=crop&w=700&q=85',
+    description:
+      'Mie instan kenyal dengan bumbu gurih yang praktis disiapkan kapan saja sebagai menu cepat di rumah.',
   },
   {
     id: 'gula-1kg',
@@ -64,16 +91,22 @@ export const defaultProducts = [
     price: 17500,
     stock: 14,
     unit: '1 kg',
-    image_path: 'https://images.unsplash.com/photo-1581441363689-1f3c3c414635?auto=format&fit=crop&w=700&q=85',
-    description: 'Gula pasir putih berbutir halus dan mudah larut, pas untuk minuman hangat, kue, maupun masakan harian.',
+    image_path:
+      'https://images.unsplash.com/photo-1581441363689-1f3c3c414635?auto=format&fit=crop&w=700&q=85',
+    description:
+      'Gula pasir putih berbutir halus dan mudah larut, pas untuk minuman hangat, kue, maupun masakan harian.',
   },
 ];
 
 export const defaultStoreSettings = {
   admin_phone: '081234567890',
-  merchant_name: 'UMMI BAROKAH SHOP',
+  merchant_name: 'UMI BAROKAH SHOP',
   qris_image: '',
 };
+
+// ============================================================================
+// 2. Skema DDL SQLite (Pengembangan & Server Lokal)
+// ============================================================================
 
 export const sqliteStoreSchemaSql = `
   CREATE TABLE IF NOT EXISTS categories (
@@ -210,6 +243,10 @@ export const sqliteStoreSchemaSql = `
   CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
 `;
 
+// ============================================================================
+// 3. Skema DDL PostgreSQL / Neon (Deployment Produksi Vercel)
+// ============================================================================
+
 export const postgresStoreStatements = [
   `CREATE TABLE IF NOT EXISTS categories (
      id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
@@ -335,21 +372,9 @@ export const postgresStoreStatements = [
   'CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at)',
 ];
 
-async function dbGet(database, query, ...parameters) {
-  if (typeof database.get === 'function') return database.get(query, ...parameters);
-  return database.prepare(query).get(...parameters);
-}
-
-async function dbRun(database, query, ...parameters) {
-  if (typeof database.run === 'function') return database.run(query, ...parameters);
-  return database
-    .prepare(query)
-    .run(
-      ...parameters.map((parameter) =>
-        typeof parameter === 'boolean' ? Number(parameter) : parameter,
-      ),
-    );
-}
+// ============================================================================
+// 4. Fungsi Seeding Data Awal (Idempoten — Aman Dipanggil Berulang)
+// ============================================================================
 
 export async function seedStoreData(database) {
   const categoryCount = await dbGet(database, 'SELECT COUNT(*) AS count FROM categories');

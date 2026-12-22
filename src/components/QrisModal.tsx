@@ -1,3 +1,11 @@
+/**
+ * ============================================================================
+ * src/components/QrisModal.tsx — Modal Pratinjau QRIS Toko
+ * ============================================================================
+ * Menampilkan kartu QRIS (QrisCard) di dalam jendela dialog penuh agar Admin
+ * atau pelanggan dapat melihat dan mengunduh kode QRIS dengan jelas.
+ */
+
 import { X } from 'lucide-react';
 import { QrisCard } from './QrisCard';
 
@@ -30,6 +38,7 @@ export function QrisModal({
       }}
     >
       <div className="modal qris-modal-box" role="dialog" aria-modal="true">
+        {/* Header Modal */}
         <div className="modal-heading">
           <div>
             <p className="eyebrow">PEMBAYARAN NON-TUNAI RESMI</p>
@@ -50,6 +59,7 @@ export function QrisModal({
           Pembayaran terverifikasi aman dan praktis tanpa perlu uang tunai.
         </p>
 
+        {/* Kartu QRIS Utama */}
         <QrisCard
           customImage={customImage}
           merchantName={merchantName}

@@ -1,9 +1,18 @@
+/**
+ * ============================================================================
+ * server/auth-sqlite.mjs — Adapter Inisialisasi Database SQLite (Lokal)
+ * ============================================================================
+ * Menginisialisasi file SQLite (node:sqlite), membuat tabel autentikasi & toko,
+ * menjalankan migrasi kolom lama, seeding data awal, dan provisioning staf.
+ */
+
 import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.mjs';
 import { seedStoreData, sqliteStoreSchemaSql } from './db-schema.mjs';
 
 export async function initializeAuthDatabase(databasePath) {
+  // 1. Buka database dan buat tabel users + sessions
   const database = new DatabaseSync(databasePath);
   database.exec(`
     PRAGMA foreign_keys = ON;
@@ -26,6 +35,7 @@ export async function initializeAuthDatabase(databasePath) {
     );
     CREATE INDEX IF NOT EXISTS sessions_expires_at ON sessions(expires_at);
   `);
+  // 2. Migrasi kolom tambahan untuk kompatibilitas database versi lama
   const userColumns = database.prepare('PRAGMA table_info(users)').all();
   if (!userColumns.some((column) => column.name === 'email')) {
     database.exec('ALTER TABLE users ADD COLUMN email TEXT');
@@ -39,9 +49,11 @@ export async function initializeAuthDatabase(databasePath) {
   database.exec(
     'CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(email COLLATE NOCASE)',
   );
+  // 3. Buat 11 tabel operasional toko & isi data awal (seed)
   database.exec(sqliteStoreSchemaSql);
   await seedStoreData(database);
 
+  // 4. Provision akun Admin & Owner dari variabel lingkungan (.env)
   const configuredStaff = [
     {
       role: 'admin',

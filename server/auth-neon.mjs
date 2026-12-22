@@ -1,7 +1,20 @@
+/**
+ * ============================================================================
+ * server/auth-neon.mjs — Adapter Database Cloud Neon PostgreSQL (Vercel)
+ * ============================================================================
+ * Mengonversi parameter query `?` ke `$1, $2, ...`, menginisialisasi seluruh
+ * tabel otomatis pada request pertama, serta menyediakan runtime bersama
+ * (getNeonRuntime) bagi endpoint /api/auth/* dan /api/store/*.
+ */
+
 import { randomBytes } from 'node:crypto';
 import { Pool } from '@neondatabase/serverless';
 import { createAuthHandler, hashPassword } from './auth.mjs';
 import { postgresStoreStatements, seedStoreData } from './db-schema.mjs';
+
+// ============================================================================
+// 1. Adapter Query PostgreSQL (Konversi Placeholder `?` -> `$1..$N`)
+// ============================================================================
 
 function postgresParameters(query) {
   let index = 0;
@@ -32,6 +45,10 @@ function createNeonDatabase(pool) {
     },
   };
 }
+
+// ============================================================================
+// 2. Provisioning Akun Staf (Admin & Owner dari Environment Variables Vercel)
+// ============================================================================
 
 async function provisionStaff(database) {
   const configuredStaff = [
@@ -91,6 +108,10 @@ async function provisionStaff(database) {
     }
   }
 }
+
+// ============================================================================
+// 3. Inisialisasi Skema Neon & Runtime Serverless Bersama
+// ============================================================================
 
 export async function initializeNeonAuthDatabase(pool) {
   for (const statement of [

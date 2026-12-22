@@ -1,91 +1,41 @@
-import { createHash, randomBytes } from 'node:crypto';
+/**
+ * ============================================================================
+ * server/store-api.mjs — Handler REST API Operasional Toko (/api/store/*)
+ * ============================================================================
+ * Mengelola seluruh data bisnis secara persisten (SQLite lokal & Neon cloud):
+ * - Katalog, kategori, produk, penyesuaian stok, & riwayat stok
+ * - Keranjang belanja pelanggan & checkout (dengan reservasi stok atomik)
+ * - Pembayaran QRIS/Tunai, verifikasi/penolakan bukti, auto-batal 24 jam
+ * - Pengaturan toko (QRIS, WA admin, nama merchant) & audit log aktivitas
+ */
+
+import { randomBytes } from 'node:crypto';
+import {
+  HttpError,
+  cookieValue,
+  dbAll,
+  dbGet,
+  dbRun,
+  hashToken,
+  readJson,
+  sendJson,
+  toBoolean,
+} from './http-db.mjs';
+
+// ============================================================================
+// 1. Konstanta & Utilitas Validasi Data Toko
+// ============================================================================
 
 const maxJsonBytes = 4 * 1024 * 1024;
 const maxImageDataUrlBytes = 3 * 1024 * 1024;
 export const paymentDeadlineMs = 24 * 60 * 60 * 1000;
 
-class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
-function hashToken(token) {
-  return createHash('sha256').update(token).digest('hex');
-}
-
-function cookieValue(request, name) {
-  const cookie = request.headers.cookie
-    ?.split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${name}=`));
-  return cookie ? decodeURIComponent(cookie.slice(name.length + 1)) : '';
-}
-
-function sendJson(response, status, value) {
-  response.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
+function parseStoreJson(request) {
+  return readJson(request, {
+    maxBytes: maxJsonBytes,
+    allowEmpty: true,
+    tooLargeMessage: 'Ukuran data terlalu besar (maksimal 2 MB gambar).',
   });
-  response.end(JSON.stringify(value));
-}
-
-async function readJson(request) {
-  if (request.body !== undefined) {
-    try {
-      const body = typeof request.body === 'string' ? JSON.parse(request.body) : request.body;
-      if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        throw new Error('Invalid request body');
-      }
-      return body;
-    } catch {
-      throw new HttpError(400, 'Format permintaan tidak valid.');
-    }
-  }
-  let size = 0;
-  const chunks = [];
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > maxJsonBytes) throw new HttpError(413, 'Ukuran data terlalu besar (maksimal 2 MB gambar).');
-    chunks.push(chunk);
-  }
-  if (chunks.length === 0) return {};
-  try {
-    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      throw new Error('Invalid request body');
-    }
-    return value;
-  } catch {
-    throw new HttpError(400, 'Format permintaan tidak valid.');
-  }
-}
-
-async function dbGet(database, query, ...parameters) {
-  if (typeof database.get === 'function') return database.get(query, ...parameters);
-  return database.prepare(query).get(...parameters);
-}
-
-async function dbAll(database, query, ...parameters) {
-  if (typeof database.all === 'function') return database.all(query, ...parameters);
-  return database.prepare(query).all(...parameters);
-}
-
-async function dbRun(database, query, ...parameters) {
-  if (typeof database.run === 'function') return database.run(query, ...parameters);
-  return database
-    .prepare(query)
-    .run(
-      ...parameters.map((parameter) =>
-        typeof parameter === 'boolean' ? Number(parameter) : parameter,
-      ),
-    );
-}
-
-function toBoolean(value) {
-  return value === true || value === 1;
 }
 
 function toIsoString(value) {
@@ -110,22 +60,19 @@ function validateImageDataUrl(value, label = 'Gambar') {
   return url;
 }
 
-function isUnpaidQrisRow(order, payment) {
-  const proof = payment?.proof_path ?? '';
-  return (
-    order.payment_method === 'QRIS' &&
-    !proof &&
-    ['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status)
-  );
-}
-
 function canCustomerCancelRow(order, payment) {
   const proof = payment?.proof_path ?? '';
   if (order.status === 'Menunggu pembayaran') return !proof;
   if (order.status !== 'Menunggu konfirmasi') return false;
   if (order.payment_method === 'Tunai') return true;
-  return order.fulfillment_type === 'Diantar manual' && !toBoolean(order.delivery_confirmed) && !proof;
+  return (
+    order.fulfillment_type === 'Diantar manual' && !toBoolean(order.delivery_confirmed) && !proof
+  );
 }
+
+// ============================================================================
+// 2. Factory Handler API Toko (/api/store/*)
+// ============================================================================
 
 export function createStoreHandler({ database }) {
   async function getCurrentUser(request) {
@@ -145,7 +92,14 @@ export function createStoreHandler({ database }) {
     return session;
   }
 
-  async function writeAuditLog({ userId = null, action, entityType = '', entityId = '', details = {}, request }) {
+  async function writeAuditLog({
+    userId = null,
+    action,
+    entityType = '',
+    entityId = '',
+    details = {},
+    request,
+  }) {
     try {
       await dbRun(
         database,
@@ -291,7 +245,7 @@ export function createStoreHandler({ database }) {
     const rows = await dbAll(database, 'SELECT key, value FROM store_settings');
     const settings = {
       adminPhone: '081234567890',
-      merchantName: 'UMMI BAROKAH SHOP',
+      merchantName: 'UMI BAROKAH SHOP',
       qrisImage: '',
     };
     for (const row of rows) {
@@ -430,6 +384,52 @@ export function createStoreHandler({ database }) {
     });
   }
 
+  async function listStockHistories() {
+    const rows = await dbAll(
+      database,
+      `SELECT stock_histories.*, products.name AS product_name, users.display_name AS user_name
+       FROM stock_histories
+       JOIN products ON products.id = stock_histories.product_id
+       LEFT JOIN users ON users.id = stock_histories.user_id
+       ORDER BY stock_histories.created_at DESC, stock_histories.id DESC
+       LIMIT 100`,
+    );
+    return rows.map((row) => ({
+      id: Number(row.id),
+      productId: row.product_id,
+      productName: row.product_name,
+      userName: row.user_name ?? 'Sistem',
+      orderId: row.order_id ?? undefined,
+      changeType: row.change_type,
+      quantity: Number(row.quantity),
+      stockBefore: Number(row.stock_before),
+      stockAfter: Number(row.stock_after),
+      note: row.note,
+      createdAt: toIsoString(row.created_at),
+    }));
+  }
+
+  async function listAuditLogs() {
+    const rows = await dbAll(
+      database,
+      `SELECT audit_logs.*, users.display_name AS user_name
+       FROM audit_logs
+       LEFT JOIN users ON users.id = audit_logs.user_id
+       ORDER BY audit_logs.created_at DESC, audit_logs.id DESC
+       LIMIT 100`,
+    );
+    return rows.map((row) => ({
+      id: Number(row.id),
+      userName: row.user_name ?? 'Sistem',
+      action: row.action,
+      entityType: row.entity_type,
+      entityId: row.entity_id,
+      details: row.details,
+      ipAddress: row.ip_address,
+      createdAt: toIsoString(row.created_at),
+    }));
+  }
+
   async function generateUniqueOrderId() {
     for (let attempt = 0; attempt < 10; attempt++) {
       const candidate = `UB-${Math.floor(100000 + (randomBytes(3).readUIntBE(0, 3) % 900000))}`;
@@ -439,6 +439,10 @@ export function createStoreHandler({ database }) {
     return `UB-${Date.now().toString().slice(-6)}`;
   }
 
+  // ==========================================================================
+  // 3. Routing Permintaan API Toko
+  // ==========================================================================
+
   return async function handleStoreRequest(request, response) {
     const url = new URL(request.url ?? '/', 'http://localhost');
     const path = url.pathname;
@@ -446,6 +450,7 @@ export function createStoreHandler({ database }) {
     try {
       await cancelExpiredOrders();
 
+      // [GET /api/store/bootstrap] Muat paket data awal (katalog, pengaturan, keranjang, pesanan)
       if (request.method === 'GET' && path === '/api/store/bootstrap') {
         const user = await getCurrentUser(request);
         const [categories, products, settings] = await Promise.all([
@@ -455,9 +460,22 @@ export function createStoreHandler({ database }) {
         ]);
         const cart = user?.role === 'customer' ? await getUserCart(user.id) : {};
         const orders = user ? await listOrdersForUser(user) : [];
-        return sendJson(response, 200, { categories, products, settings, cart, orders });
+        const isStaff = user?.role === 'admin' || user?.role === 'owner';
+        const [stockHistories, auditLogs] = isStaff
+          ? await Promise.all([listStockHistories(), listAuditLogs()])
+          : [[], []];
+        return sendJson(response, 200, {
+          categories,
+          products,
+          settings,
+          cart,
+          orders,
+          stockHistories,
+          auditLogs,
+        });
       }
 
+      // [GET / POST / PATCH / DELETE /api/store/categories] Kelola kategori produk
       if (request.method === 'GET' && path === '/api/store/categories') {
         return sendJson(response, 200, { categories: await listCategories() });
       }
@@ -466,7 +484,7 @@ export function createStoreHandler({ database }) {
         const user = await getCurrentUser(request);
         if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
         if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
-        const body = await readJson(request);
+        const body = await parseStoreJson(request);
         const name = String(body.name ?? '').trim();
         const description = String(body.description ?? '').trim();
         if (name.length < 2 || name.length > 60) {
@@ -499,6 +517,51 @@ export function createStoreHandler({ database }) {
       }
 
       const categoryMatch = path.match(/^\/api\/store\/categories\/(\d+)$/);
+      if (categoryMatch && request.method === 'PATCH') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
+        const categoryId = Number(categoryMatch[1]);
+        const existing = await dbGet(database, 'SELECT * FROM categories WHERE id = ?', categoryId);
+        if (!existing) throw new HttpError(404, 'Kategori tidak ditemukan.');
+        const body = await parseStoreJson(request);
+        const name = body.name !== undefined ? String(body.name).trim() : existing.name;
+        const description =
+          body.description !== undefined ? String(body.description).trim() : existing.description;
+        if (name.length < 2 || name.length > 60) {
+          throw new HttpError(400, 'Nama kategori harus terdiri dari 2 sampai 60 karakter.');
+        }
+        if (description.length > 255) {
+          throw new HttpError(400, 'Deskripsi kategori maksimal 255 karakter.');
+        }
+        const duplicate = await dbGet(
+          database,
+          'SELECT id FROM categories WHERE lower(name) = lower(?) AND id <> ?',
+          name,
+          categoryId,
+        );
+        if (duplicate) throw new HttpError(409, 'Nama kategori tersebut sudah digunakan.');
+        await dbRun(
+          database,
+          'UPDATE categories SET name = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+          name,
+          description,
+          categoryId,
+        );
+        await writeAuditLog({
+          userId: user.id,
+          action: 'category_updated',
+          entityType: 'categories',
+          entityId: categoryId,
+          details: { name, description },
+          request,
+        });
+        return sendJson(response, 200, {
+          categories: await listCategories(),
+          products: await listProducts(),
+        });
+      }
+
       if (categoryMatch && request.method === 'DELETE') {
         const user = await getCurrentUser(request);
         if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
@@ -513,9 +576,17 @@ export function createStoreHandler({ database }) {
           throw new HttpError(409, 'Kategori yang masih digunakan produk tidak dapat dihapus.');
         }
         await dbRun(database, 'DELETE FROM categories WHERE id = ?', categoryId);
+        await writeAuditLog({
+          userId: user.id,
+          action: 'category_deleted',
+          entityType: 'categories',
+          entityId: categoryId,
+          request,
+        });
         return sendJson(response, 200, { categories: await listCategories() });
       }
 
+      // [GET / POST / PATCH /api/store/products] Kelola katalog & stok produk
       if (request.method === 'GET' && path === '/api/store/products') {
         return sendJson(response, 200, { products: await listProducts() });
       }
@@ -524,13 +595,16 @@ export function createStoreHandler({ database }) {
         const user = await getCurrentUser(request);
         if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
         if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
-        const body = await readJson(request);
+        const body = await parseStoreJson(request);
         const name = String(body.name ?? '').trim();
         const categoryName = String(body.category ?? '').trim();
         const price = Math.floor(Number(body.price));
         const stock = Math.floor(Number(body.stock));
         const unit = String(body.unit ?? '').trim() || 'pcs';
-        const image = String(body.image ?? '').trim();
+        const rawImage = String(body.image ?? '').trim();
+        const image = rawImage.startsWith('data:')
+          ? validateImageDataUrl(rawImage, 'Foto produk')
+          : rawImage;
         const description = String(body.description ?? '').trim();
         if (name.length < 2 || name.length > 120) {
           throw new HttpError(400, 'Nama produk harus terdiri dari 2 sampai 120 karakter.');
@@ -607,23 +681,53 @@ export function createStoreHandler({ database }) {
         const productId = decodeURIComponent(productMatch[1]);
         const existing = await dbGet(database, 'SELECT * FROM products WHERE id = ?', productId);
         if (!existing) throw new HttpError(404, 'Produk tidak ditemukan.');
-        const body = await readJson(request);
+        const body = await parseStoreJson(request);
         const description =
           body.description !== undefined ? String(body.description).trim() : existing.description;
-        if (body.description !== undefined && (description.length < 10 || description.length > 500)) {
+        if (
+          body.description !== undefined &&
+          (description.length < 10 || description.length > 500)
+        ) {
           throw new HttpError(400, 'Deskripsi harus terdiri dari 10 sampai 500 karakter.');
         }
         const name = body.name !== undefined ? String(body.name).trim() : existing.name;
-        const price = body.price !== undefined ? Math.floor(Number(body.price)) : Number(existing.price);
+        if (name.length < 2 || name.length > 120) {
+          throw new HttpError(400, 'Nama produk harus terdiri dari 2 sampai 120 karakter.');
+        }
+        const price =
+          body.price !== undefined ? Math.floor(Number(body.price)) : Number(existing.price);
         if (!Number.isFinite(price) || price <= 0) {
           throw new HttpError(400, 'Harga produk harus lebih dari 0.');
         }
+        const unit =
+          body.unit !== undefined ? String(body.unit).trim().slice(0, 30) || 'pcs' : existing.unit;
+        let imagePath = existing.image_path;
+        if (body.image !== undefined) {
+          const rawImage = String(body.image).trim();
+          imagePath = rawImage.startsWith('data:')
+            ? validateImageDataUrl(rawImage, 'Foto produk')
+            : rawImage;
+        }
+        let categoryId = Number(existing.category_id);
+        if (body.category !== undefined) {
+          const categoryName = String(body.category).trim();
+          const matchedCategory = await dbGet(
+            database,
+            'SELECT id FROM categories WHERE lower(name) = lower(?)',
+            categoryName,
+          );
+          if (!matchedCategory) throw new HttpError(400, 'Kategori produk tidak ditemukan.');
+          categoryId = Number(matchedCategory.id);
+        }
         await dbRun(
           database,
-          'UPDATE products SET name = ?, description = ?, price = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+          'UPDATE products SET name = ?, category_id = ?, description = ?, price = ?, unit = ?, image_path = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
           name,
+          categoryId,
           description,
           price,
+          unit,
+          imagePath,
           productId,
         );
         await writeAuditLog({
@@ -631,7 +735,7 @@ export function createStoreHandler({ database }) {
           action: 'product_updated',
           entityType: 'products',
           entityId: productId,
-          details: { name, price },
+          details: { name, price, unit },
           request,
         });
         return sendJson(response, 200, { products: await listProducts() });
@@ -671,34 +775,99 @@ export function createStoreHandler({ database }) {
         const productId = decodeURIComponent(productStockMatch[1]);
         const existing = await dbGet(database, 'SELECT * FROM products WHERE id = ?', productId);
         if (!existing) throw new HttpError(404, 'Produk tidak ditemukan.');
-        const body = await readJson(request);
-        const delta = Math.floor(Number(body.delta ?? 0));
-        if (!Number.isFinite(delta) || delta === 0) {
-          throw new HttpError(400, 'Perubahan stok harus berupa bilangan bulat selain 0.');
-        }
+        const body = await parseStoreJson(request);
         const stockBefore = Number(existing.stock);
-        const stockAfter = Math.max(0, stockBefore + delta);
-        const appliedDelta = stockAfter - stockBefore;
-        if (appliedDelta !== 0) {
-          await dbRun(
-            database,
-            'UPDATE products SET stock = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-            stockAfter,
-            productId,
-          );
-          await dbRun(
-            database,
-            'INSERT INTO stock_histories (product_id, user_id, change_type, quantity, stock_before, stock_after, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            productId,
-            user.id,
-            appliedDelta > 0 ? 'add' : 'subtract',
-            Math.abs(appliedDelta),
-            stockBefore,
-            stockAfter,
-            String(body.note ?? '').trim() || 'Penyesuaian stok oleh Admin.',
-          );
+        let stockAfter = stockBefore;
+        let changeType = 'add';
+        let changedQuantity = 0;
+
+        if (body.mode === 'add' || body.mode === 'subtract' || body.mode === 'set') {
+          const quantity = Math.floor(Number(body.quantity ?? -1));
+          const note = String(body.note ?? '').trim();
+          if (!note) {
+            throw new HttpError(400, 'Keterangan penyesuaian stok wajib diisi.');
+          }
+          if (body.mode === 'set') {
+            if (!Number.isFinite(quantity) || quantity < 0) {
+              throw new HttpError(400, 'Stok baru tidak boleh negatif.');
+            }
+            stockAfter = quantity;
+            changeType = 'set';
+            changedQuantity = Math.abs(stockAfter - stockBefore);
+          } else {
+            if (!Number.isFinite(quantity) || quantity <= 0) {
+              throw new HttpError(400, 'Jumlah harus berupa bilangan bulat lebih dari 0.');
+            }
+            if (body.mode === 'subtract') {
+              if (quantity > stockBefore) {
+                throw new HttpError(400, 'Stok hasil penyesuaian tidak boleh negatif.');
+              }
+              stockAfter = stockBefore - quantity;
+              changeType = 'subtract';
+            } else {
+              stockAfter = stockBefore + quantity;
+              changeType = 'add';
+            }
+            changedQuantity = quantity;
+          }
+          if (stockAfter !== stockBefore) {
+            await dbRun(
+              database,
+              'UPDATE products SET stock = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+              stockAfter,
+              productId,
+            );
+            await dbRun(
+              database,
+              'INSERT INTO stock_histories (product_id, user_id, change_type, quantity, stock_before, stock_after, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
+              productId,
+              user.id,
+              changeType,
+              Math.max(1, changedQuantity),
+              stockBefore,
+              stockAfter,
+              note.slice(0, 255),
+            );
+            await writeAuditLog({
+              userId: user.id,
+              action: 'stock_adjusted',
+              entityType: 'products',
+              entityId: productId,
+              details: { mode: body.mode, stockBefore, stockAfter, note },
+              request,
+            });
+          }
+        } else {
+          const delta = Math.floor(Number(body.delta ?? 0));
+          if (!Number.isFinite(delta) || delta === 0) {
+            throw new HttpError(400, 'Perubahan stok harus berupa bilangan bulat selain 0.');
+          }
+          stockAfter = Math.max(0, stockBefore + delta);
+          const appliedDelta = stockAfter - stockBefore;
+          if (appliedDelta !== 0) {
+            await dbRun(
+              database,
+              'UPDATE products SET stock = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+              stockAfter,
+              productId,
+            );
+            await dbRun(
+              database,
+              'INSERT INTO stock_histories (product_id, user_id, change_type, quantity, stock_before, stock_after, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
+              productId,
+              user.id,
+              appliedDelta > 0 ? 'add' : 'subtract',
+              Math.abs(appliedDelta),
+              stockBefore,
+              stockAfter,
+              String(body.note ?? '').trim() || 'Penyesuaian stok oleh Admin.',
+            );
+          }
         }
-        return sendJson(response, 200, { products: await listProducts() });
+        return sendJson(response, 200, {
+          products: await listProducts(),
+          stockHistories: await listStockHistories(),
+        });
       }
 
       if (request.method === 'GET' && path === '/api/store/stock-histories') {
@@ -707,32 +876,10 @@ export function createStoreHandler({ database }) {
         if (user.role !== 'admin' && user.role !== 'owner') {
           throw new HttpError(403, 'Akses hanya untuk Admin atau Owner.');
         }
-        const rows = await dbAll(
-          database,
-          `SELECT stock_histories.*, products.name AS product_name, users.display_name AS user_name
-           FROM stock_histories
-           JOIN products ON products.id = stock_histories.product_id
-           LEFT JOIN users ON users.id = stock_histories.user_id
-           ORDER BY stock_histories.created_at DESC, stock_histories.id DESC
-           LIMIT 100`,
-        );
-        return sendJson(response, 200, {
-          histories: rows.map((row) => ({
-            id: Number(row.id),
-            productId: row.product_id,
-            productName: row.product_name,
-            userName: row.user_name ?? 'Sistem',
-            orderId: row.order_id ?? undefined,
-            changeType: row.change_type,
-            quantity: Number(row.quantity),
-            stockBefore: Number(row.stock_before),
-            stockAfter: Number(row.stock_after),
-            note: row.note,
-            createdAt: toIsoString(row.created_at),
-          })),
-        });
+        return sendJson(response, 200, { histories: await listStockHistories() });
       }
 
+      // [GET / PUT /api/store/cart] Sinkronisasi keranjang belanja pelanggan
       if (path === '/api/store/cart') {
         const user = await getCurrentUser(request);
         if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
@@ -740,12 +887,13 @@ export function createStoreHandler({ database }) {
           return sendJson(response, 200, { cart: await getUserCart(user.id) });
         }
         if (request.method === 'PUT') {
-          const body = await readJson(request);
+          const body = await parseStoreJson(request);
           const cart = await setUserCart(user.id, body.cart ?? {});
           return sendJson(response, 200, { cart });
         }
       }
 
+      // [GET / POST /api/store/orders] Daftar & pembuatan pesanan baru (Checkout)
       if (request.method === 'GET' && path === '/api/store/orders') {
         const user = await getCurrentUser(request);
         if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
@@ -758,7 +906,7 @@ export function createStoreHandler({ database }) {
         if (user.role !== 'customer') {
           throw new HttpError(403, 'Hanya akun pelanggan yang dapat membuat pesanan.');
         }
-        const body = await readJson(request);
+        const body = await parseStoreJson(request);
         const rawItems = Array.isArray(body.items) ? body.items : [];
         if (rawItems.length === 0) {
           throw new HttpError(400, 'Keranjang belanja masih kosong.');
@@ -767,8 +915,11 @@ export function createStoreHandler({ database }) {
         const recipientPhone = String(body.phone ?? '').replace(/\D/g, '');
         const fulfillmentType =
           body.service === 'Diantar manual' ? 'Diantar manual' : 'Ambil di toko';
-        const address = fulfillmentType === 'Diantar manual' ? String(body.address ?? '').trim() : '';
-        const note = String(body.note ?? '').trim().slice(0, 255);
+        const address =
+          fulfillmentType === 'Diantar manual' ? String(body.address ?? '').trim() : '';
+        const note = String(body.note ?? '')
+          .trim()
+          .slice(0, 255);
         const paymentMethod = body.payment === 'QRIS' ? 'QRIS' : 'Tunai';
 
         if (recipientName.length < 2 || recipientName.length > 80) {
@@ -798,7 +949,10 @@ export function createStoreHandler({ database }) {
             throw new HttpError(409, 'Ada produk di keranjang yang sedang tidak tersedia.');
           }
           if (quantity > Number(product.stock)) {
-            throw new HttpError(409, `Stok ${product.name} tidak mencukupi (tersisa ${product.stock}).`);
+            throw new HttpError(
+              409,
+              `Stok ${product.name} tidak mencukupi (tersisa ${product.stock}).`,
+            );
           }
           const itemSubtotal = Number(product.price) * quantity;
           subtotal += itemSubtotal;
@@ -821,9 +975,7 @@ export function createStoreHandler({ database }) {
               ? 'Menunggu pembayaran'
               : 'Menunggu konfirmasi';
         const deadlineIso =
-          paymentMethod === 'QRIS'
-            ? new Date(Date.now() + paymentDeadlineMs).toISOString()
-            : null;
+          paymentMethod === 'QRIS' ? new Date(Date.now() + paymentDeadlineMs).toISOString() : null;
 
         await dbRun(
           database,
@@ -909,26 +1061,35 @@ export function createStoreHandler({ database }) {
         if (user.role === 'customer' && Number(order.user_id) !== Number(user.id)) {
           throw new HttpError(403, 'Anda tidak dapat mengakses pesanan ini.');
         }
-        const payment = await dbGet(database, 'SELECT * FROM payments WHERE order_id = ?', orderId);
         if (
           order.payment_method !== 'QRIS' ||
           !['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status)
         ) {
-          throw new HttpError(400, 'Unggah bukti hanya berlaku untuk pesanan QRIS yang menunggu pembayaran.');
+          throw new HttpError(
+            400,
+            'Unggah bukti hanya berlaku untuk pesanan QRIS yang menunggu pembayaran.',
+          );
         }
-        if (order.payment_deadline && Date.parse(toIsoString(order.payment_deadline) ?? '') <= Date.now()) {
+        if (
+          order.payment_deadline &&
+          Date.parse(toIsoString(order.payment_deadline) ?? '') <= Date.now()
+        ) {
           throw new HttpError(400, 'Batas waktu pembayaran QRIS sudah berakhir.');
         }
-        const body = await readJson(request);
+        const body = await parseStoreJson(request);
         const proofUrl = validateImageDataUrl(body.proofUrl, 'Bukti pembayaran');
-        if (!proofUrl) throw new HttpError(400, 'Bukti pembayaran wajib berupa gambar JPG atau PNG.');
+        if (!proofUrl)
+          throw new HttpError(400, 'Bukti pembayaran wajib berupa gambar JPG atau PNG.');
         const nowIso = new Date().toISOString();
-        const nextStatus = order.status === 'Menunggu pembayaran' ? 'Menunggu konfirmasi' : order.status;
+        const nextStatus =
+          order.status === 'Menunggu pembayaran' ? 'Menunggu konfirmasi' : order.status;
         await dbRun(
           database,
           "UPDATE payments SET proof_path = ?, payment_note = ?, proof_uploaded_at = ?, rejection_reason = '', status = 'Menunggu Verifikasi', updated_at = CURRENT_TIMESTAMP WHERE order_id = ?",
           proofUrl,
-          String(body.note ?? '').trim().slice(0, 255),
+          String(body.note ?? '')
+            .trim()
+            .slice(0, 255),
           nowIso,
           orderId,
         );
@@ -939,7 +1100,13 @@ export function createStoreHandler({ database }) {
             nextStatus,
             orderId,
           );
-          await recordStatusHistory(orderId, order.status, nextStatus, user.id, 'Bukti pembayaran QRIS diunggah.');
+          await recordStatusHistory(
+            orderId,
+            order.status,
+            nextStatus,
+            user.id,
+            'Bukti pembayaran QRIS diunggah.',
+          );
         }
         return sendJson(response, 200, { orders: await listOrdersForUser(user) });
       }
@@ -952,7 +1119,7 @@ export function createStoreHandler({ database }) {
         const orderId = decodeURIComponent(rejectMatch[1]);
         const order = await dbGet(database, 'SELECT * FROM orders WHERE id = ?', orderId);
         if (!order) throw new HttpError(404, 'Pesanan tidak ditemukan.');
-        const body = await readJson(request);
+        const body = await parseStoreJson(request);
         const reason = String(body.reason ?? '').trim();
         if (!reason) throw new HttpError(400, 'Alasan penolakan pembayaran wajib diisi.');
         await dbRun(
@@ -968,7 +1135,13 @@ export function createStoreHandler({ database }) {
           "UPDATE orders SET status = 'Menunggu pembayaran', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
           orderId,
         );
-        await recordStatusHistory(orderId, order.status, 'Menunggu pembayaran', user.id, `Pembayaran ditolak: ${reason}`);
+        await recordStatusHistory(
+          orderId,
+          order.status,
+          'Menunggu pembayaran',
+          user.id,
+          `Pembayaran ditolak: ${reason}`,
+        );
         await writeAuditLog({
           userId: user.id,
           action: 'payment_rejected',
@@ -998,16 +1171,25 @@ export function createStoreHandler({ database }) {
           throw new HttpError(400, 'Pesanan ini sudah tidak dapat dibatalkan.');
         }
         if (user.role === 'customer' && !canCustomerCancelRow(order, payment)) {
-          throw new HttpError(400, 'Pesanan yang sedang diproses atau sudah diverifikasi tidak dapat dibatalkan.');
+          throw new HttpError(
+            400,
+            'Pesanan yang sedang diproses atau sudah diverifikasi tidak dapat dibatalkan.',
+          );
         }
-        const body = await readJson(request);
-        const reason = String(body.reason ?? '').trim() || (user.role === 'admin' ? 'Dibatalkan oleh Admin.' : 'Dibatalkan oleh pelanggan.');
+        const body = await parseStoreJson(request);
+        const reason =
+          String(body.reason ?? '').trim() ||
+          (user.role === 'admin' ? 'Dibatalkan oleh Admin.' : 'Dibatalkan oleh pelanggan.');
         await dbRun(
           database,
           "UPDATE orders SET status = 'Dibatalkan', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
           orderId,
         );
-        await restoreOrderStock(orderId, user.id, `Pengembalian stok dari pembatalan pesanan ${orderId}.`);
+        await restoreOrderStock(
+          orderId,
+          user.id,
+          `Pengembalian stok dari pembatalan pesanan ${orderId}.`,
+        );
         await recordStatusHistory(orderId, order.status, 'Dibatalkan', user.id, reason);
         await writeAuditLog({
           userId: user.id,
@@ -1044,7 +1226,13 @@ export function createStoreHandler({ database }) {
             nextStatus,
             orderId,
           );
-          await recordStatusHistory(orderId, order.status, nextStatus, user.id, 'Pesanan antar dikonfirmasi Admin.');
+          await recordStatusHistory(
+            orderId,
+            order.status,
+            nextStatus,
+            user.id,
+            'Pesanan antar dikonfirmasi Admin.',
+          );
           return sendJson(response, 200, { orders: await listOrdersForUser(user) });
         }
 
@@ -1053,7 +1241,10 @@ export function createStoreHandler({ database }) {
           ['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status) &&
           !payment?.proof_path
         ) {
-          throw new HttpError(400, 'Pesanan QRIS hanya dapat diproses setelah bukti pembayaran diterima.');
+          throw new HttpError(
+            400,
+            'Pesanan QRIS hanya dapat diproses setelah bukti pembayaran diterima.',
+          );
         }
 
         const nextMap = {
@@ -1089,7 +1280,13 @@ export function createStoreHandler({ database }) {
             request,
           });
         }
-        await recordStatusHistory(orderId, order.status, nextStatus, user.id, `Status diubah menjadi ${nextStatus}.`);
+        await recordStatusHistory(
+          orderId,
+          order.status,
+          nextStatus,
+          user.id,
+          `Status diubah menjadi ${nextStatus}.`,
+        );
         await writeAuditLog({
           userId: user.id,
           action: 'order_status_changed',
@@ -1117,8 +1314,10 @@ export function createStoreHandler({ database }) {
         if (['Selesai', 'Dibatalkan'].includes(order.status)) {
           throw new HttpError(400, 'Pesanan ini sudah selesai atau dibatalkan.');
         }
-        const body = await readJson(request);
-        const proofPhoto = body.proofPhoto ? validateImageDataUrl(body.proofPhoto, 'Foto penerimaan') : '';
+        const body = await parseStoreJson(request);
+        const proofPhoto = body.proofPhoto
+          ? validateImageDataUrl(body.proofPhoto, 'Foto penerimaan')
+          : '';
         const nowIso = new Date().toISOString();
         await dbRun(
           database,
@@ -1134,7 +1333,13 @@ export function createStoreHandler({ database }) {
           nowIso,
           orderId,
         );
-        await recordStatusHistory(orderId, order.status, 'Selesai', user.id, 'Pesanan diterima dan selesai.');
+        await recordStatusHistory(
+          orderId,
+          order.status,
+          'Selesai',
+          user.id,
+          'Pesanan diterima dan selesai.',
+        );
         await writeAuditLog({
           userId: user.id,
           action: 'order_completed',
@@ -1146,6 +1351,7 @@ export function createStoreHandler({ database }) {
         return sendJson(response, 200, { orders: await listOrdersForUser(user) });
       }
 
+      // [GET / PUT /api/store/settings] Pengaturan QRIS, nama merchant, & WA Admin
       if (path === '/api/store/settings') {
         if (request.method === 'GET') {
           return sendJson(response, 200, { settings: await getStoreSettings() });
@@ -1154,7 +1360,7 @@ export function createStoreHandler({ database }) {
           const user = await getCurrentUser(request);
           if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
           if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
-          const body = await readJson(request);
+          const body = await parseStoreJson(request);
           if (body.adminPhone !== undefined) {
             const adminPhone = String(body.adminPhone).replace(/\D/g, '').slice(0, 15);
             await dbRun(
@@ -1186,32 +1392,14 @@ export function createStoreHandler({ database }) {
         }
       }
 
+      // [GET /api/store/audit-logs] Daftar catatan audit aktivitas (Admin & Owner)
       if (request.method === 'GET' && path === '/api/store/audit-logs') {
         const user = await getCurrentUser(request);
         if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
         if (user.role !== 'admin' && user.role !== 'owner') {
           throw new HttpError(403, 'Akses hanya untuk Admin atau Owner.');
         }
-        const rows = await dbAll(
-          database,
-          `SELECT audit_logs.*, users.display_name AS user_name
-           FROM audit_logs
-           LEFT JOIN users ON users.id = audit_logs.user_id
-           ORDER BY audit_logs.created_at DESC, audit_logs.id DESC
-           LIMIT 100`,
-        );
-        return sendJson(response, 200, {
-          logs: rows.map((row) => ({
-            id: Number(row.id),
-            userName: row.user_name ?? 'Sistem',
-            action: row.action,
-            entityType: row.entity_type,
-            entityId: row.entity_id,
-            details: row.details,
-            ipAddress: row.ip_address,
-            createdAt: toIsoString(row.created_at),
-          })),
-        });
+        return sendJson(response, 200, { logs: await listAuditLogs() });
       }
 
       return sendJson(response, 404, { error: 'Endpoint toko tidak ditemukan.' });

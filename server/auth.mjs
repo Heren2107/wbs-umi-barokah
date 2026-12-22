@@ -1,22 +1,35 @@
-import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+/**
+ * ============================================================================
+ * server/auth.mjs — Handler REST API Autentikasi & Manajemen Akun (/api/auth/*)
+ * ============================================================================
+ * Menangani registrasi pelanggan, login/logout berbasis cookie HttpOnly,
+ * pembatasan percobaan gagal (rate limit), profil & ganti password, manajemen
+ * akun Admin/Owner, serta pencatatan aktivitas ke tabel audit_logs.
+ */
+
+import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import {
+  HttpError,
+  cookieValue,
+  dbAll,
+  dbGet,
+  dbRun,
+  hashToken,
+  readJson,
+  sendJson,
+  toBoolean,
+} from './http-db.mjs';
+
+// ============================================================================
+// 1. Konstanta Keamanan & Utilitas Password / Cookie
+// ============================================================================
 
 const scrypt = promisify(scryptCallback);
 const sessionLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 const maxRequestBytes = 16 * 1024;
 const loginWindowMs = 15 * 60 * 1000;
 const maxLoginAttempts = 8;
-
-class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
-function hashToken(token) {
-  return createHash('sha256').update(token).digest('hex');
-}
 
 export async function hashPassword(password) {
   const salt = randomBytes(16).toString('base64url');
@@ -41,56 +54,8 @@ function publicUser(user) {
     phone: user.phone,
     email: user.email ?? null,
     address: user.address ?? '',
-    isActive: user.is_active === undefined ? true : user.is_active === true || user.is_active === 1,
+    isActive: user.is_active === undefined ? true : toBoolean(user.is_active),
   };
-}
-
-function sendJson(response, status, value, headers = {}) {
-  response.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    ...headers,
-  });
-  response.end(JSON.stringify(value));
-}
-
-async function readJson(request) {
-  if (request.body !== undefined) {
-    try {
-      const body = typeof request.body === 'string' ? JSON.parse(request.body) : request.body;
-      if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        throw new Error('Invalid request body');
-      }
-      return body;
-    } catch {
-      throw new HttpError(400, 'Format permintaan tidak valid.');
-    }
-  }
-  let size = 0;
-  const chunks = [];
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > maxRequestBytes) throw new HttpError(413, 'Ukuran permintaan terlalu besar.');
-    chunks.push(chunk);
-  }
-  try {
-    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      throw new Error('Invalid request body');
-    }
-    return value;
-  } catch {
-    throw new HttpError(400, 'Format permintaan tidak valid.');
-  }
-}
-
-function cookieValue(request, name) {
-  const cookie = request.headers.cookie
-    ?.split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${name}=`));
-  return cookie ? decodeURIComponent(cookie.slice(name.length + 1)) : '';
 }
 
 function sessionCookie(token, maxAge) {
@@ -102,21 +67,9 @@ function normalizePhone(value) {
   return String(value ?? '').replace(/\D/g, '');
 }
 
-async function databaseGet(database, query, ...parameters) {
-  if (typeof database.get === 'function') return database.get(query, ...parameters);
-  return database.prepare(query).get(...parameters);
-}
-
-async function databaseRun(database, query, ...parameters) {
-  if (typeof database.run === 'function') return database.run(query, ...parameters);
-  return database
-    .prepare(query)
-    .run(
-      ...parameters.map((parameter) =>
-        typeof parameter === 'boolean' ? Number(parameter) : parameter,
-      ),
-    );
-}
+// ============================================================================
+// 2. Factory Handler Autentikasi (/api/auth/*)
+// ============================================================================
 
 export function createAuthHandler({ database, dummyPasswordHash }) {
   const failedLogins = new Map();
@@ -129,12 +82,14 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
     WHERE sessions.token_hash = ? AND sessions.expires_at > ?
   `;
 
+  const parseBody = (request) => readJson(request, { maxBytes: maxRequestBytes });
+
   async function getCurrentUser(request) {
     const token = cookieValue(request, 'umi_session');
     if (!token) return null;
-    const session = await databaseGet(database, findSession, hashToken(token), Date.now());
-    if (!session || session.is_active === false || session.is_active === 0) {
-      await databaseRun(database, 'DELETE FROM sessions WHERE token_hash = ?', hashToken(token));
+    const session = await dbGet(database, findSession, hashToken(token), Date.now());
+    if (!session || !toBoolean(session.is_active)) {
+      await dbRun(database, 'DELETE FROM sessions WHERE token_hash = ?', hashToken(token));
       return null;
     }
     return session;
@@ -143,7 +98,7 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
   async function issueSession(userId) {
     const token = randomBytes(32).toString('base64url');
     const expiresAt = Date.now() + sessionLifetimeMs;
-    await databaseRun(
+    await dbRun(
       database,
       'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)',
       hashToken(token),
@@ -153,35 +108,70 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
     return { token, expiresAt };
   }
 
+  async function writeAuthAudit({
+    userId = null,
+    action,
+    entityType = 'users',
+    entityId = '',
+    details = {},
+    request,
+  }) {
+    try {
+      await dbRun(
+        database,
+        'INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address) VALUES (?, ?, ?, ?, ?, ?)',
+        userId,
+        action,
+        entityType,
+        String(entityId ?? ''),
+        JSON.stringify(details),
+        String(request?.socket?.remoteAddress ?? ''),
+      );
+    } catch {
+      // Abaikan jika tabel audit_logs belum tersedia pada skema pengujian terisolasi
+    }
+  }
+
+  // --- Routing Permintaan Autentikasi ---
   return async function handleAuthRequest(request, response) {
     const url = new URL(request.url ?? '/', 'http://localhost');
     const path = url.pathname;
     const now = Date.now();
 
     try {
-      await databaseRun(database, 'DELETE FROM sessions WHERE expires_at <= ?', now);
+      await dbRun(database, 'DELETE FROM sessions WHERE expires_at <= ?', now);
+
+      // [GET /api/auth/me] Periksa sesi pengguna aktif
       if (request.method === 'GET' && path === '/api/auth/me') {
         const user = await getCurrentUser(request);
         if (!user) return sendJson(response, 401, { error: 'Silakan login untuk melanjutkan.' });
         return sendJson(response, 200, { user: publicUser(user) });
       }
 
+      // [POST /api/auth/logout] Akhiri sesi dan hapus cookie
       if (request.method === 'POST' && path === '/api/auth/logout') {
+        const currentUser = await getCurrentUser(request);
         const token = cookieValue(request, 'umi_session');
         if (token) {
-          await databaseRun(
-            database,
-            'DELETE FROM sessions WHERE token_hash = ?',
-            hashToken(token),
-          );
+          await dbRun(database, 'DELETE FROM sessions WHERE token_hash = ?', hashToken(token));
+        }
+        if (currentUser) {
+          await writeAuthAudit({
+            userId: currentUser.id,
+            action: 'logout',
+            entityId: currentUser.id,
+            details: { loginId: currentUser.login_id },
+            request,
+          });
         }
         return sendJson(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
       }
 
+      // [PATCH /api/auth/profile] Perbarui data profil pengguna sendiri
       if (request.method === 'PATCH' && path === '/api/auth/profile') {
         const user = await getCurrentUser(request);
         if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
-        const body = await readJson(request);
+        const body = await parseBody(request);
         const displayName = String(body.name ?? '').trim();
         const phone = normalizePhone(body.phone);
         const address = String(body.address ?? '').trim();
@@ -194,14 +184,14 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
         if (address.length > 500) {
           throw new HttpError(400, 'Alamat maksimal 500 karakter.');
         }
-        const duplicatePhone = await databaseGet(
+        const duplicatePhone = await dbGet(
           database,
           'SELECT id FROM users WHERE phone = ? AND id <> ?',
           phone,
           user.id,
         );
         if (duplicatePhone) throw new HttpError(409, 'Nomor telepon tersebut sudah digunakan.');
-        await databaseRun(
+        await dbRun(
           database,
           'UPDATE users SET display_name = ?, phone = ?, address = ? WHERE id = ?',
           displayName,
@@ -209,22 +199,19 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
           user.role === 'customer' ? address : '',
           user.id,
         );
-        const updatedUser = await databaseGet(
-          database,
-          'SELECT * FROM users WHERE id = ?',
-          user.id,
-        );
+        const updatedUser = await dbGet(database, 'SELECT * FROM users WHERE id = ?', user.id);
         return sendJson(response, 200, { user: publicUser(updatedUser) });
       }
 
+      // [POST /api/auth/password] Ganti password akun sendiri
       if (request.method === 'POST' && path === '/api/auth/password') {
         const user = await getCurrentUser(request);
         if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
-        const body = await readJson(request);
+        const body = await parseBody(request);
         const currentPassword = String(body.currentPassword ?? '');
         const newPassword = String(body.newPassword ?? '');
         const confirmPassword = String(body.confirmPassword ?? '');
-        const account = await databaseGet(
+        const account = await dbGet(
           database,
           'SELECT password_hash FROM users WHERE id = ?',
           user.id,
@@ -246,7 +233,7 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
         if (newPassword !== confirmPassword) {
           throw new HttpError(400, 'Konfirmasi password baru tidak sama.');
         }
-        await databaseRun(
+        await dbRun(
           database,
           'UPDATE users SET password_hash = ? WHERE id = ?',
           await hashPassword(newPassword),
@@ -255,21 +242,16 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
         return sendJson(response, 200, { ok: true });
       }
 
+      // [GET / POST /api/auth/users] Daftar & tambah akun staf (khusus Admin)
       if (path === '/api/auth/users') {
         const user = await getCurrentUser(request);
         if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
         if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
         if (request.method === 'GET') {
-          const users =
-            typeof database.all === 'function'
-              ? await database.all(
-                  'SELECT id, display_name, login_id, role, phone, email, is_active, created_at FROM users ORDER BY created_at DESC, id DESC',
-                )
-              : database
-                  .prepare(
-                    'SELECT id, display_name, login_id, role, phone, email, is_active, created_at FROM users ORDER BY created_at DESC, id DESC',
-                  )
-                  .all();
+          const users = await dbAll(
+            database,
+            'SELECT id, display_name, login_id, role, phone, email, is_active, created_at FROM users ORDER BY created_at DESC, id DESC',
+          );
           return sendJson(response, 200, {
             users: users.map((item) => ({
               ...publicUser(item),
@@ -278,7 +260,7 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
           });
         }
         if (request.method === 'POST') {
-          const body = await readJson(request);
+          const body = await parseBody(request);
           const displayName = String(body.name ?? '').trim();
           const username = String(body.username ?? '').trim();
           const email = String(body.email ?? '')
@@ -317,7 +299,7 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
             );
           }
           if (
-            await databaseGet(
+            await dbGet(
               database,
               'SELECT id FROM users WHERE lower(login_id) = lower(?) OR lower(email) = lower(?) OR phone = ?',
               username,
@@ -332,7 +314,7 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
           }
           let created;
           try {
-            created = await databaseRun(
+            created = await dbRun(
               database,
               'INSERT INTO users (display_name, login_id, password_hash, role, phone, email, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)',
               displayName,
@@ -356,15 +338,23 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
             }
             throw error;
           }
-          const createdUser = await databaseGet(
+          const createdUser = await dbGet(
             database,
             'SELECT * FROM users WHERE id = ?',
             Number(created.lastInsertRowid),
           );
+          await writeAuthAudit({
+            userId: user.id,
+            action: 'user_created',
+            entityId: createdUser.id,
+            details: { username, role },
+            request,
+          });
           return sendJson(response, 201, { user: publicUser(createdUser) });
         }
       }
 
+      // [POST /api/auth/users/:id/(status|password)] Aktif/nonaktif & reset password akun (Admin)
       const accountAction = path.match(/^\/api\/auth\/users\/(\d+)\/(status|password)$/);
       if (accountAction && request.method === 'POST') {
         const user = await getCurrentUser(request);
@@ -377,22 +367,29 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
             'Admin tidak dapat mengubah status atau mengatur ulang password akunnya sendiri di sini.',
           );
         }
-        const target = await databaseGet(database, 'SELECT id FROM users WHERE id = ?', targetId);
+        const target = await dbGet(database, 'SELECT id FROM users WHERE id = ?', targetId);
         if (!target) throw new HttpError(404, 'Akun tidak ditemukan.');
-        const body = await readJson(request);
+        const body = await parseBody(request);
         if (accountAction[2] === 'status') {
           if (typeof body.isActive !== 'boolean') {
             throw new HttpError(400, 'Status akun tidak valid.');
           }
-          await databaseRun(
+          await dbRun(
             database,
             'UPDATE users SET is_active = ? WHERE id = ?',
             body.isActive,
             targetId,
           );
           if (!body.isActive) {
-            await databaseRun(database, 'DELETE FROM sessions WHERE user_id = ?', targetId);
+            await dbRun(database, 'DELETE FROM sessions WHERE user_id = ?', targetId);
           }
+          await writeAuthAudit({
+            userId: user.id,
+            action: body.isActive ? 'user_activated' : 'user_deactivated',
+            entityId: targetId,
+            details: { isActive: body.isActive },
+            request,
+          });
           return sendJson(response, 200, { ok: true });
         }
 
@@ -408,18 +405,25 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
             'Password baru minimal 12 karakter dan harus mengandung huruf serta angka.',
           );
         }
-        await databaseRun(
+        await dbRun(
           database,
           'UPDATE users SET password_hash = ? WHERE id = ?',
           await hashPassword(password),
           targetId,
         );
-        await databaseRun(database, 'DELETE FROM sessions WHERE user_id = ?', targetId);
+        await dbRun(database, 'DELETE FROM sessions WHERE user_id = ?', targetId);
+        await writeAuthAudit({
+          userId: user.id,
+          action: 'password_reset',
+          entityId: targetId,
+          request,
+        });
         return sendJson(response, 200, { ok: true });
       }
 
+      // [POST /api/auth/register] Registrasi akun pelanggan baru
       if (request.method === 'POST' && path === '/api/auth/register') {
-        const body = await readJson(request);
+        const body = await parseBody(request);
         const displayName = String(body.name ?? '').trim();
         const username = String(body.username ?? '').trim();
         const email = String(body.email ?? '')
@@ -446,7 +450,7 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
           throw new HttpError(400, 'Password harus terdiri dari 10 sampai 128 karakter.');
         }
         if (
-          await databaseGet(
+          await dbGet(
             database,
             `SELECT id FROM users
              WHERE lower(login_id) = lower(?) OR lower(login_id) = lower(?)
@@ -465,7 +469,7 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
         const passwordHash = await hashPassword(password);
         let result;
         try {
-          result = await databaseRun(
+          result = await dbRun(
             database,
             'INSERT INTO users (display_name, login_id, password_hash, role, phone, email) VALUES (?, ?, ?, ?, ?, ?)',
             displayName,
@@ -506,8 +510,9 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
         );
       }
 
+      // [POST /api/auth/login] Login via username, email, atau nomor telepon
       if (request.method === 'POST' && path === '/api/auth/login') {
-        const body = await readJson(request);
+        const body = await parseBody(request);
         const loginId = String(body.loginId ?? '').trim();
         const password = String(body.password ?? '');
         if (!loginId || !password || loginId.length > 120 || password.length > 128) {
@@ -520,7 +525,7 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
           throw new HttpError(429, 'Terlalu banyak percobaan. Coba lagi dalam 15 menit.');
         }
 
-        const user = await databaseGet(
+        const user = await dbGet(
           database,
           'SELECT * FROM users WHERE lower(login_id) = lower(?) OR lower(email) = lower(?) OR phone = ?',
           loginId,
@@ -531,15 +536,29 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
           password,
           user?.password_hash ?? dummyPasswordHash,
         );
-        if (!user || !passwordMatches || user.is_active === false || user.is_active === 0) {
+        if (!user || !passwordMatches || !toBoolean(user.is_active)) {
           const current = failedLogins.get(attemptKey);
           const count = current && current.expiresAt > now ? current.count + 1 : 1;
           failedLogins.set(attemptKey, { count, expiresAt: now + loginWindowMs });
+          await writeAuthAudit({
+            userId: user?.id ?? null,
+            action: 'login_failed',
+            entityId: loginId,
+            details: { attemptCount: count },
+            request,
+          });
           throw new HttpError(401, 'Username/nomor telepon atau password salah.');
         }
 
         failedLogins.delete(attemptKey);
         const session = await issueSession(user.id);
+        await writeAuthAudit({
+          userId: user.id,
+          action: 'login',
+          entityId: user.id,
+          details: { role: user.role },
+          request,
+        });
         return sendJson(
           response,
           200,

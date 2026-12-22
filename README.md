@@ -1,23 +1,39 @@
 # Umi Barokah Shop
 
-## Menjalankan aplikasi
+Aplikasi e-commerce berbasis web untuk **Umi Barokah Shop** dengan dukungan autentikasi berbasis peran (Pelanggan, Admin, Owner), katalog produk, keranjang, checkout, pembayaran QRIS/Tunai, pelacakan pesanan, pengelolaan stok, dashboard monitoring, dan laporan penjualan.
 
-Gunakan Node.js 22.13 atau lebih baru. Buat file `.env` dari `.env.example`, lalu isi pasangan `ADMIN_USERNAME`/`ADMIN_PASSWORD` dan `OWNER_USERNAME`/`OWNER_PASSWORD` dengan username terpisah dan password minimal 12 karakter. Jangan membagikan atau memasukkan file `.env` ke Git.
+## Menjalankan aplikasi secara lokal
+
+Gunakan **Node.js 22.13** atau lebih baru. Buat file `.env` dari `.env.example`, lalu isi pasangan `ADMIN_USERNAME`/`ADMIN_PASSWORD` dan `OWNER_USERNAME`/`OWNER_PASSWORD` dengan username terpisah dan password minimal 12 karakter. Jangan membagikan atau memasukkan file `.env` ke Git.
 
 ```powershell
 Copy-Item .env.example .env
 npm run dev
 ```
 
-Server dev menjalankan aplikasi dan API login di `http://localhost:5173`. Pengunjung dapat melihat katalog tanpa login; login atau pendaftaran pelanggan diminta saat menambahkan barang ke keranjang. Pendaftaran meminta nama, username, email, nomor telepon, dan password; pelanggan bisa login menggunakan username, email, atau nomor telepon. Akun admin dan owner hanya dibuat dari konfigurasi server. Data akun dan sesi disimpan dalam SQLite di `data/umi-barokah.sqlite`.
+*(Di Windows PowerShell dengan Execution Policy ketat, gunakan `npm.cmd run dev`.)*
 
-Katalog menampilkan maksimal 12 produk per halaman dan pencarian juga memeriksa deskripsi produk. Setiap produk menampilkan deskripsi ringkas serta deskripsi lengkap pada detail produk. Admin dapat mengisi deskripsi saat menambahkan produk, mengubah deskripsi produk lama, dan mengaktifkan atau menonaktifkan produk; pelanggan tidak dapat menambahkan produk yang nonaktif atau kehabisan stok ke keranjang.
+Server dev menjalankan aplikasi serta API di `http://localhost:5173`:
+- `/api/auth/*`: registrasi, login (via username, email, atau nomor telepon), logout, profil, ganti password, dan manajemen akun Admin/Owner.
+- `/api/store/*`: bootstrap katalog & pesanan, CRUD kategori & produk, penyesuaian stok, sinkronisasi keranjang, checkout, upload/verifikasi/tolak bukti QRIS, pembatalan otomatis setelah 24 jam, riwayat stok, audit log, dan pengaturan toko.
+
+Seluruh data tersimpan di SQLite lokal (`data/umi-barokah.sqlite`) dan otomatis diisi data awal (5 kategori, 6 produk, pengaturan toko bawaan) saat dijalankan pertama kali.
 
 ## Deploy ke Vercel
 
-Vercel menggunakan Neon PostgreSQL untuk menyimpan akun dan sesi. Hubungkan database Neon ke proyek, lalu tambahkan `DATABASE_URL`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `OWNER_USERNAME`, dan `OWNER_PASSWORD` sebagai environment variables di Vercel untuk Production (dan Preview bila diperlukan). Password admin/owner harus minimal 12 karakter. Jangan unggah `.env` atau membagikan nilai environment variables.
+Vercel menggunakan **Neon PostgreSQL** sebagai database terpusat (`api/auth/[...path].mjs` dan `api/store/[...path].mjs`). Hubungkan database Neon ke proyek Vercel, lalu tambahkan environment variables berikut untuk Production (dan Preview bila diperlukan):
+- `DATABASE_URL`
+- `ADMIN_USERNAME` dan `ADMIN_PASSWORD` (minimal 12 karakter)
+- `OWNER_USERNAME` dan `OWNER_PASSWORD` (minimal 12 karakter)
 
-Vercel membuat tabel akun dan sesi secara otomatis pada permintaan API pertama. Akun yang sudah ada di SQLite lokal tidak otomatis dipindahkan; pelanggan perlu mendaftar kembali di situs online. Data katalog, QRIS, dan pesanan tetap berada di `localStorage` browser.
+Seluruh tabel (`users`, `sessions`, `categories`, `products`, `stock_histories`, `carts`, `cart_items`, `orders`, `order_items`, `payments`, `order_status_histories`, `audit_logs`, dan `store_settings`) beserta data awal dibuat otomatis pada permintaan API pertama. Jangan unggah `.env` atau membagikan nilai environment variables.
+
+## Pengujian dan Build
+
+```powershell
+npm test
+npm run build
+```
 
 Untuk menjalankan versi production secara lokal:
 
@@ -27,8 +43,8 @@ $env:NODE_ENV = "production"
 npm start
 ```
 
-Atur `PORT` sesuai kebutuhan. Di production, letakkan server di belakang HTTPS agar cookie sesi `Secure` terlindungi.
+Atur `PORT` sesuai kebutuhan. Di production, jalankan di belakang HTTPS agar cookie sesi `Secure` terlindungi.
 
-## Batasan penyimpanan aplikasi saat ini
+## Dokumentasi Skema Database
 
-Login dan role divalidasi oleh server. Data katalog, QRIS, dan pesanan yang sudah ada masih disimpan di browser (`localStorage`), sehingga belum tersinkron antarperangkat atau menjadi sumber data server. Sebelum digunakan untuk operasi multi-perangkat/produksi, data bisnis perlu dipindahkan ke API server dengan pemeriksaan role dan kepemilikan pesanan di server.
+Lihat [Kamus-Data.md](Kamus-Data.md) untuk rincian seluruh 13 tabel database beserta tipe data dan batasannya.

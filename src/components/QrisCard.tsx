@@ -1,4 +1,13 @@
-import React, { useEffect, useState } from 'react';
+/**
+ * ============================================================================
+ * src/components/QrisCard.tsx — Komponen Kartu Pembayaran QRIS Interaktif
+ * ============================================================================
+ * Menampilkan QRIS dinamis atau gambar stiker toko, nominal & tombol salin,
+ * hitung mundur batas bayar 24 jam, unggah bukti transfer (maks. 2 MB),
+ * tombol unduh QR, tautan konfirmasi WhatsApp, dan panduan cara bayar.
+ */
+
+import { type ChangeEvent, useEffect, useState } from 'react';
 import {
   Check,
   Clock3,
@@ -13,12 +22,18 @@ import {
   Smartphone,
   Wallet,
 } from 'lucide-react';
+import { compressImageFile } from '../utils/image';
 import {
   buildWhatsAppConfirmationUrl,
   downloadQrisImage,
+  formatRupiah,
   generateQrisDataUrl,
   generateQrisPayload,
 } from '../utils/qris';
+
+// ============================================================================
+// 1. Tipe Props Komponen
+// ============================================================================
 
 interface QrisCardProps {
   orderId?: string;
@@ -47,7 +62,7 @@ export function QrisCard({
 }: QrisCardProps) {
   const [generatedQr, setGeneratedQr] = useState<string>('');
   const [copied, setCopied] = useState(false);
-  const [activeTab, setActiveTab] = useState<'ewallet' | 'm能力' | 'guide'>('ewallet');
+  const [activeTab, setActiveTab] = useState<'ewallet' | 'mbanking'>('ewallet');
   const [uploadingProof, setUploadingProof] = useState(false);
   const [proofError, setProofError] = useState('');
   const [pendingProof, setPendingProof] = useState('');
@@ -104,14 +119,11 @@ export function QrisCard({
   }, [total, orderId, merchantName]);
 
   const activeQrImage = customImage || generatedQr;
+  const formattedMoney = total ? formatRupiah(total) : null;
 
-  const formattedMoney = total
-    ? new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        maximumFractionDigits: 0,
-      }).format(total)
-    : null;
+  // ==========================================================================
+  // 2. Aksi Salin Nominal, Unduh QR, & Unggah Bukti Pembayaran
+  // ==========================================================================
 
   function copyNominal() {
     if (!total) return;
@@ -131,7 +143,7 @@ export function QrisCard({
     });
   }
 
-  async function handleProofFile(event: React.ChangeEvent<HTMLInputElement>) {
+  async function handleProofFile(event: ChangeEvent<HTMLInputElement>) {
     if (paymentExpired) {
       setProofError('Batas waktu pembayaran telah habis. Pesanan sudah dibatalkan.');
       return;
@@ -139,35 +151,17 @@ export function QrisCard({
     const file = event.target.files?.[0];
     if (!file) return;
     setProofError('');
-
-    if (!file.type.startsWith('image/')) {
-      setProofError('Pilih file gambar bukti transfer.');
-      event.target.value = '';
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      setProofError('Ukuran file maksimal 2 MB.');
-      event.target.value = '';
-      return;
-    }
-
     setUploadingProof(true);
-    let bitmap: ImageBitmap | undefined;
     try {
-      bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('Canvas unavailable');
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      const dataUrl = await compressImageFile(file, {
+        maxDimension: 1200,
+        quality: 0.85,
+        label: 'bukti transfer',
+      });
       setPendingProof(dataUrl);
-    } catch {
-      setProofError('Gagal memproses gambar bukti bayar. Coba file lain.');
+    } catch (error) {
+      setProofError(error instanceof Error ? error.message : 'Gagal memproses gambar bukti bayar.');
     } finally {
-      bitmap?.close();
       setUploadingProof(false);
       event.target.value = '';
     }
@@ -421,8 +415,8 @@ export function QrisCard({
               </button>
               <button
                 type="button"
-                className={`guide-tab ${activeTab === 'm能力' ? 'active' : ''}`}
-                onClick={() => setActiveTab('m能力')}
+                className={`guide-tab ${activeTab === 'mbanking' ? 'active' : ''}`}
+                onClick={() => setActiveTab('mbanking')}
               >
                 <Smartphone size={14} />
                 <span>BCA / Mandiri / BRI / BNI</span>
