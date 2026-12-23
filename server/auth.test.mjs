@@ -44,6 +44,32 @@ test('customer registration, role-specific staff login, and session logout', asy
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
 
+    const shortPhoneResponse = await fetch(`${origin}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'No Pendek',
+        username: 'no_pendek',
+        email: 'pendek@example.com',
+        phone: '08123456789',
+        password: 'password1234',
+      }),
+    });
+    assert.equal(shortPhoneResponse.status, 400);
+
+    const weakPasswordResponse = await fetch(`${origin}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Password Lemah',
+        username: 'pw_lemah',
+        email: 'lemah@example.com',
+        phone: '081234567895',
+        password: 'passwordtanpaangka',
+      }),
+    });
+    assert.equal(weakPasswordResponse.status, 400);
+
     const registerResponse = await fetch(`${origin}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -52,7 +78,7 @@ test('customer registration, role-specific staff login, and session logout', asy
         username: 'pelanggan_uji',
         email: 'uji@example.com',
         phone: '081234567890',
-        password: 'password-pelanggan-aman',
+        password: 'password-pelanggan-aman-1',
       }),
     });
     assert.equal(registerResponse.status, 201);
@@ -71,7 +97,7 @@ test('customer registration, role-specific staff login, and session logout', asy
     const emailLoginResponse = await fetch(`${origin}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ loginId: 'UJI@example.com', password: 'password-pelanggan-aman' }),
+      body: JSON.stringify({ loginId: 'UJI@example.com', password: 'password-pelanggan-aman-1' }),
     });
     assert.equal(emailLoginResponse.status, 200);
     assert.equal((await emailLoginResponse.json()).user.email, 'uji@example.com');
@@ -79,7 +105,7 @@ test('customer registration, role-specific staff login, and session logout', asy
     const usernameLoginResponse = await fetch(`${origin}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ loginId: 'PELANGGAN_UJI', password: 'password-pelanggan-aman' }),
+      body: JSON.stringify({ loginId: 'PELANGGAN_UJI', password: 'password-pelanggan-aman-1' }),
     });
     assert.equal(usernameLoginResponse.status, 200);
     assert.equal((await usernameLoginResponse.json()).user.role, 'customer');
@@ -92,7 +118,7 @@ test('customer registration, role-specific staff login, and session logout', asy
         username: 'pelanggan_baru',
         email: 'UJI@example.com',
         phone: '081234567891',
-        password: 'password-pelanggan-aman',
+        password: 'password-pelanggan-aman-1',
       }),
     });
     assert.equal(duplicateResponse.status, 409);
@@ -105,12 +131,13 @@ test('customer registration, role-specific staff login, and session logout', asy
         username: 'PELANGGAN_UJI',
         email: 'username@example.com',
         phone: '081234567892',
-        password: 'password-pelanggan-aman',
+        password: 'password-pelanggan-aman-1',
       }),
     });
     assert.equal(duplicateUsernameResponse.status, 409);
 
     let adminCookie;
+    let ownerCookie;
     for (const [loginId, password, expectedRole] of [
       ['test-admin', 'test-admin-password-12', 'admin'],
       ['test-owner', 'test-owner-password-12', 'owner'],
@@ -124,56 +151,78 @@ test('customer registration, role-specific staff login, and session logout', asy
       assert.equal((await loginResponse.json()).user.role, expectedRole);
       if (expectedRole === 'admin')
         adminCookie = loginResponse.headers.get('set-cookie')?.split(';')[0];
+      if (expectedRole === 'owner')
+        ownerCookie = loginResponse.headers.get('set-cookie')?.split(';')[0];
     }
     assert.ok(adminCookie);
+    assert.ok(ownerCookie);
 
-    const forbiddenUsersResponse = await requestJson('/api/auth/users', {
+    const forbiddenCustomerUsersResponse = await requestJson('/api/auth/users', {
       cookie: customerCookie,
     });
-    assert.equal(forbiddenUsersResponse.status, 403);
+    assert.equal(forbiddenCustomerUsersResponse.status, 403);
 
-    const usersResponse = await requestJson('/api/auth/users', { cookie: adminCookie });
+    const forbiddenAdminUsersResponse = await requestJson('/api/auth/users', {
+      cookie: adminCookie,
+    });
+    assert.equal(forbiddenAdminUsersResponse.status, 403);
+
+    const usersResponse = await requestJson('/api/auth/users', { cookie: ownerCookie });
     assert.equal(usersResponse.status, 200);
     const users = (await usersResponse.json()).users;
     assert.ok(users.some((user) => user.role === 'admin'));
+    assert.ok(users.every((user) => user.role === 'admin'));
     assert.ok(users.every((user) => !('password_hash' in user) && !('passwordHash' in user)));
 
     const createdResponse = await requestJson('/api/auth/users', {
       method: 'POST',
-      cookie: adminCookie,
+      cookie: ownerCookie,
       body: {
-        name: 'Owner Tambahan',
-        username: 'owner_tambahan',
-        email: 'owner-tambahan@example.com',
+        name: 'Admin Tambahan',
+        username: 'admin_tambahan',
+        email: 'admin-tambahan@example.com',
         phone: '081234567899',
-        password: 'password-owner-awal-12',
-        role: 'owner',
+        password: 'password-admin-awal-12',
+        role: 'admin',
       },
     });
     assert.equal(createdResponse.status, 201);
     const createdUser = (await createdResponse.json()).user;
-    assert.equal(createdUser.role, 'owner');
+    assert.equal(createdUser.role, 'admin');
 
-    const ownerLogin = await requestJson('/api/auth/login', {
-      method: 'POST',
-      body: { loginId: 'owner_tambahan', password: 'password-owner-awal-12' },
+    const editedResponse = await requestJson(`/api/auth/users/${createdUser.id}`, {
+      method: 'PATCH',
+      cookie: ownerCookie,
+      body: {
+        name: 'Admin Salman',
+        username: 'salman_admin',
+        email: 'salman-admin@example.com',
+        phone: '081234567898',
+      },
     });
-    assert.equal(ownerLogin.status, 200);
-    const ownerCookie = ownerLogin.headers.get('set-cookie')?.split(';')[0];
-    assert.ok(ownerCookie);
+    assert.equal(editedResponse.status, 200);
+    assert.equal((await editedResponse.json()).user.loginId, 'salman_admin');
+
+    const newAdminLogin = await requestJson('/api/auth/login', {
+      method: 'POST',
+      body: { loginId: 'salman_admin', password: 'password-admin-awal-12' },
+    });
+    assert.equal(newAdminLogin.status, 200);
+    const newAdminCookie = newAdminLogin.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(newAdminCookie);
 
     const deactivatedResponse = await requestJson(`/api/auth/users/${createdUser.id}/status`, {
       method: 'POST',
-      cookie: adminCookie,
+      cookie: ownerCookie,
       body: { isActive: false },
     });
     assert.equal(deactivatedResponse.status, 200);
-    assert.equal((await requestJson('/api/auth/me', { cookie: ownerCookie })).status, 401);
+    assert.equal((await requestJson('/api/auth/me', { cookie: newAdminCookie })).status, 401);
     assert.equal(
       (
         await requestJson('/api/auth/login', {
           method: 'POST',
-          body: { loginId: 'owner_tambahan', password: 'password-owner-awal-12' },
+          body: { loginId: 'salman_admin', password: 'password-admin-awal-12' },
         })
       ).status,
       401,
@@ -181,24 +230,33 @@ test('customer registration, role-specific staff login, and session logout', asy
 
     const reactivatedResponse = await requestJson(`/api/auth/users/${createdUser.id}/status`, {
       method: 'POST',
-      cookie: adminCookie,
+      cookie: ownerCookie,
       body: { isActive: true },
     });
     assert.equal(reactivatedResponse.status, 200);
-    const resetResponse = await requestJson(`/api/auth/users/${createdUser.id}/password`, {
+
+    // Password reset endpoint for other accounts is removed
+    const removedResetResponse = await requestJson(`/api/auth/users/${createdUser.id}/password`, {
       method: 'POST',
       cookie: adminCookie,
-      body: { password: 'password-owner-baru-12' },
+      body: { password: 'password-baru-12345' },
     });
-    assert.equal(resetResponse.status, 200);
+    assert.equal(removedResetResponse.status, 404);
+
+    // Owner can delete admin account
+    const deletedResponse = await requestJson(`/api/auth/users/${createdUser.id}`, {
+      method: 'DELETE',
+      cookie: ownerCookie,
+    });
+    assert.equal(deletedResponse.status, 200);
     assert.equal(
       (
         await requestJson('/api/auth/login', {
           method: 'POST',
-          body: { loginId: 'owner_tambahan', password: 'password-owner-baru-12' },
+          body: { loginId: 'salman_admin', password: 'password-admin-awal-12' },
         })
       ).status,
-      200,
+      401,
     );
 
     const profileResponse = await requestJson('/api/auth/profile', {

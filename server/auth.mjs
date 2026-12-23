@@ -178,8 +178,8 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
         if (displayName.length < 2 || displayName.length > 80) {
           throw new HttpError(400, 'Nama harus terdiri dari 2 sampai 80 karakter.');
         }
-        if (phone.length < 10 || phone.length > 15) {
-          throw new HttpError(400, 'Nomor telepon harus terdiri dari 10 sampai 15 digit.');
+        if (phone.length < 12 || phone.length > 15) {
+          throw new HttpError(400, 'Nomor telepon harus terdiri dari 12 sampai 15 digit.');
         }
         if (address.length > 500) {
           throw new HttpError(400, 'Alamat maksimal 500 karakter.');
@@ -242,15 +242,15 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
         return sendJson(response, 200, { ok: true });
       }
 
-      // [GET / POST /api/auth/users] Daftar & tambah akun staf (khusus Admin)
+      // [GET / POST /api/auth/users] Daftar & tambah akun Admin (khusus Owner)
       if (path === '/api/auth/users') {
         const user = await getCurrentUser(request);
         if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
-        if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
+        if (user.role !== 'owner') throw new HttpError(403, 'Akses hanya untuk Owner.');
         if (request.method === 'GET') {
           const users = await dbAll(
             database,
-            'SELECT id, display_name, login_id, role, phone, email, is_active, created_at FROM users ORDER BY created_at DESC, id DESC',
+            "SELECT id, display_name, login_id, role, phone, email, is_active, created_at FROM users WHERE role = 'admin' ORDER BY created_at DESC, id DESC",
           );
           return sendJson(response, 200, {
             users: users.map((item) => ({
@@ -268,7 +268,7 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
             .toLowerCase();
           const phone = normalizePhone(body.phone);
           const password = String(body.password ?? '');
-          const role = String(body.role ?? '');
+          const role = body.role === undefined ? 'admin' : String(body.role);
           if (displayName.length < 2 || displayName.length > 80) {
             throw new HttpError(400, 'Nama harus terdiri dari 2 sampai 80 karakter.');
           }
@@ -284,8 +284,8 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
           if (phone.length < 10 || phone.length > 15) {
             throw new HttpError(400, 'Nomor telepon harus terdiri dari 10 sampai 15 digit.');
           }
-          if (role !== 'admin' && role !== 'owner') {
-            throw new HttpError(400, 'Admin hanya dapat membuat akun Admin atau Owner.');
+          if (role !== 'admin') {
+            throw new HttpError(400, 'Owner hanya dapat membuat akun Admin di menu ini.');
           }
           if (
             password.length < 12 ||
@@ -354,68 +354,127 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
         }
       }
 
-      // [POST /api/auth/users/:id/(status|password)] Aktif/nonaktif & reset password akun (Admin)
-      const accountAction = path.match(/^\/api\/auth\/users\/(\d+)\/(status|password)$/);
-      if (accountAction && request.method === 'POST') {
+      // [PATCH / DELETE /api/auth/users/:id] Edit & hapus akun Admin (khusus Owner)
+      const accountManage = path.match(/^\/api\/auth\/users\/(\d+)$/);
+      if (accountManage && (request.method === 'PATCH' || request.method === 'DELETE')) {
         const user = await getCurrentUser(request);
         if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
-        if (user.role !== 'admin') throw new HttpError(403, 'Akses hanya untuk Admin.');
-        const targetId = Number(accountAction[1]);
+        if (user.role !== 'owner') throw new HttpError(403, 'Akses hanya untuk Owner.');
+        const targetId = Number(accountManage[1]);
         if (targetId === Number(user.id)) {
-          throw new HttpError(
-            400,
-            'Admin tidak dapat mengubah status atau mengatur ulang password akunnya sendiri di sini.',
-          );
+          throw new HttpError(400, 'Owner tidak dapat mengubah atau menghapus akunnya sendiri.');
         }
-        const target = await dbGet(database, 'SELECT id FROM users WHERE id = ?', targetId);
+        const target = await dbGet(database, 'SELECT * FROM users WHERE id = ?', targetId);
         if (!target) throw new HttpError(404, 'Akun tidak ditemukan.');
-        const body = await parseBody(request);
-        if (accountAction[2] === 'status') {
-          if (typeof body.isActive !== 'boolean') {
-            throw new HttpError(400, 'Status akun tidak valid.');
-          }
-          await dbRun(
-            database,
-            'UPDATE users SET is_active = ? WHERE id = ?',
-            body.isActive,
-            targetId,
-          );
-          if (!body.isActive) {
-            await dbRun(database, 'DELETE FROM sessions WHERE user_id = ?', targetId);
-          }
+        if (target.role !== 'admin') {
+          throw new HttpError(403, 'Hanya akun Admin yang dapat dikelola di menu ini.');
+        }
+
+        if (request.method === 'DELETE') {
+          await dbRun(database, 'DELETE FROM sessions WHERE user_id = ?', targetId);
+          await dbRun(database, 'DELETE FROM users WHERE id = ?', targetId);
           await writeAuthAudit({
             userId: user.id,
-            action: body.isActive ? 'user_activated' : 'user_deactivated',
+            action: 'user_deleted',
             entityId: targetId,
-            details: { isActive: body.isActive },
+            details: { username: target.login_id, role: target.role },
             request,
           });
           return sendJson(response, 200, { ok: true });
         }
 
-        const password = String(body.password ?? '');
-        if (
-          password.length < 12 ||
-          password.length > 128 ||
-          !/[A-Za-z]/.test(password) ||
-          !/[0-9]/.test(password)
-        ) {
+        const body = await parseBody(request);
+        const displayName =
+          body.name !== undefined ? String(body.name).trim() : target.display_name;
+        const username =
+          body.username !== undefined ? String(body.username).trim() : target.login_id;
+        const email =
+          body.email !== undefined
+            ? String(body.email).trim().toLowerCase()
+            : String(target.email ?? '').toLowerCase();
+        const phone = body.phone !== undefined ? normalizePhone(body.phone) : String(target.phone ?? '');
+        if (displayName.length < 2 || displayName.length > 80) {
+          throw new HttpError(400, 'Nama harus terdiri dari 2 sampai 80 karakter.');
+        }
+        if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {
           throw new HttpError(
             400,
-            'Password baru minimal 12 karakter dan harus mengandung huruf serta angka.',
+            'Username harus 3 sampai 32 karakter dan hanya boleh berisi huruf, angka, titik, garis bawah, atau tanda hubung.',
+          );
+        }
+        if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          throw new HttpError(400, 'Masukkan alamat email yang valid.');
+        }
+        if (phone.length < 12 || phone.length > 15) {
+          throw new HttpError(400, 'Nomor telepon harus terdiri dari 12 sampai 15 digit.');
+        }
+        const duplicate = await dbGet(
+          database,
+          'SELECT id FROM users WHERE (lower(login_id) = lower(?) OR lower(email) = lower(?) OR phone = ?) AND id <> ?',
+          username,
+          email,
+          phone,
+          targetId,
+        );
+        if (duplicate) {
+          throw new HttpError(
+            409,
+            'Username, email, atau nomor telepon tersebut sudah digunakan.',
           );
         }
         await dbRun(
           database,
-          'UPDATE users SET password_hash = ? WHERE id = ?',
-          await hashPassword(password),
+          'UPDATE users SET display_name = ?, login_id = ?, email = ?, phone = ? WHERE id = ?',
+          displayName,
+          username,
+          email,
+          phone,
           targetId,
         );
-        await dbRun(database, 'DELETE FROM sessions WHERE user_id = ?', targetId);
+        const updatedUser = await dbGet(database, 'SELECT * FROM users WHERE id = ?', targetId);
         await writeAuthAudit({
           userId: user.id,
-          action: 'password_reset',
+          action: 'user_updated',
           entityId: targetId,
+          details: { username, email, phone },
+          request,
+        });
+        return sendJson(response, 200, { user: publicUser(updatedUser) });
+      }
+
+      // [POST /api/auth/users/:id/status] Aktif/nonaktif akun Admin (khusus Owner)
+      const accountAction = path.match(/^\/api\/auth\/users\/(\d+)\/status$/);
+      if (accountAction && request.method === 'POST') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        if (user.role !== 'owner') throw new HttpError(403, 'Akses hanya untuk Owner.');
+        const targetId = Number(accountAction[1]);
+        if (targetId === Number(user.id)) {
+          throw new HttpError(400, 'Owner tidak dapat mengubah status akunnya sendiri.');
+        }
+        const target = await dbGet(database, 'SELECT id, role FROM users WHERE id = ?', targetId);
+        if (!target) throw new HttpError(404, 'Akun tidak ditemukan.');
+        if (target.role !== 'admin') {
+          throw new HttpError(403, 'Hanya akun Admin yang dapat dikelola di menu ini.');
+        }
+        const body = await parseBody(request);
+        if (typeof body.isActive !== 'boolean') {
+          throw new HttpError(400, 'Status akun tidak valid.');
+        }
+        await dbRun(
+          database,
+          'UPDATE users SET is_active = ? WHERE id = ?',
+          body.isActive,
+          targetId,
+        );
+        if (!body.isActive) {
+          await dbRun(database, 'DELETE FROM sessions WHERE user_id = ?', targetId);
+        }
+        await writeAuthAudit({
+          userId: user.id,
+          action: body.isActive ? 'user_activated' : 'user_deactivated',
+          entityId: targetId,
+          details: { isActive: body.isActive },
           request,
         });
         return sendJson(response, 200, { ok: true });
@@ -443,11 +502,19 @@ export function createAuthHandler({ database, dummyPasswordHash }) {
         if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
           throw new HttpError(400, 'Masukkan alamat email yang valid.');
         }
-        if (phone.length < 8 || phone.length > 15) {
-          throw new HttpError(400, 'Masukkan nomor telepon yang valid.');
+        if (phone.length < 12 || phone.length > 15) {
+          throw new HttpError(400, 'Nomor telepon harus terdiri dari 12 sampai 15 digit.');
         }
-        if (password.length < 10 || password.length > 128) {
-          throw new HttpError(400, 'Password harus terdiri dari 10 sampai 128 karakter.');
+        if (
+          password.length < 10 ||
+          password.length > 128 ||
+          !/[A-Za-z]/.test(password) ||
+          !/[0-9]/.test(password)
+        ) {
+          throw new HttpError(
+            400,
+            'Password minimal 10 karakter dan harus mengandung huruf serta angka.',
+          );
         }
         if (
           await dbGet(

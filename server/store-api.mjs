@@ -1034,8 +1034,8 @@ export function createStoreHandler({ database }) {
         if (recipientName.length < 2 || recipientName.length > 80) {
           throw new HttpError(400, 'Nama penerima harus terdiri dari 2 sampai 80 karakter.');
         }
-        if (recipientPhone.length < 8 || recipientPhone.length > 15) {
-          throw new HttpError(400, 'Nomor telepon penerima tidak valid.');
+        if (recipientPhone.length < 12 || recipientPhone.length > 15) {
+          throw new HttpError(400, 'Nomor telepon penerima harus terdiri dari 12 sampai 15 digit.');
         }
         if (fulfillmentType === 'Diantar manual' && !address) {
           throw new HttpError(400, 'Alamat pengiriman wajib diisi untuk pesanan diantar.');
@@ -1393,7 +1393,7 @@ export function createStoreHandler({ database }) {
         const nextMap = {
           'Menunggu pembayaran': 'Diproses',
           'Menunggu konfirmasi': 'Diproses',
-          Diproses: order.fulfillment_type === 'Ambil di toko' ? 'Siap diambil' : undefined,
+          Diproses: 'Siap diambil',
         };
         const nextStatus = nextMap[order.status];
         if (!nextStatus) throw new HttpError(400, 'Status pesanan tidak dapat dilanjutkan lagi.');

@@ -43,6 +43,8 @@ interface QrisCardProps {
   merchantName?: string;
   adminPhone?: string;
   compact?: boolean;
+  hideGuide?: boolean;
+  hideChannelsFooter?: boolean;
   onPaymentConfirmed?: (proofUrl: string) => void;
   /** URL gambar bukti yang sudah terkirim (dari API). */
   existingProof?: string;
@@ -57,17 +59,17 @@ export function QrisCard({
   merchantName = 'UMI BAROKAH SHOP',
   adminPhone = '081234567890',
   compact = false,
+  hideGuide = false,
+  hideChannelsFooter = false,
   onPaymentConfirmed,
   existingProof,
   paymentDeadlineAt,
 }: QrisCardProps) {
   const [generatedQr, setGeneratedQr] = useState<string>('');
   const [copied, setCopied] = useState(false);
-  const [activeTab, setActiveTab] = useState<'ewallet' | 'mbanking'>('ewallet');
   const [uploadingProof, setUploadingProof] = useState(false);
   const [proofError, setProofError] = useState('');
   const [pendingProof, setPendingProof] = useState('');
-  const [showFullGuide, setShowFullGuide] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(() =>
     paymentDeadlineAt === undefined
       ? 0
@@ -266,24 +268,26 @@ export function QrisCard({
         )}
 
         {/* Supported Channels Logo Strip */}
-        <div className="qris-channels-footer">
-          <p className="channels-title">Menerima Pembayaran dari Semua Aplikasi:</p>
-          <div className="channels-badge-grid">
-            <span className="channel-pill bca">BCA</span>
-            <span className="channel-pill mandiri">Mandiri</span>
-            <span className="channel-pill bri">BRImo</span>
-            <span className="channel-pill bni">BNI</span>
-            <span className="channel-pill gopay">GoPay</span>
-            <span className="channel-pill ovo">OVO</span>
-            <span className="channel-pill dana">DANA</span>
-            <span className="channel-pill shopeepay">ShopeePay</span>
-            <span className="channel-pill linkaja">LinkAja</span>
+        {!hideChannelsFooter && (
+          <div className="qris-channels-footer">
+            <p className="channels-title">Menerima Pembayaran dari Semua Aplikasi:</p>
+            <div className="channels-badge-grid">
+              <span className="channel-pill bca">BCA</span>
+              <span className="channel-pill mandiri">Mandiri</span>
+              <span className="channel-pill bri">BRImo</span>
+              <span className="channel-pill bni">BNI</span>
+              <span className="channel-pill gopay">GoPay</span>
+              <span className="channel-pill ovo">OVO</span>
+              <span className="channel-pill dana">DANA</span>
+              <span className="channel-pill shopeepay">ShopeePay</span>
+              <span className="channel-pill linkaja">LinkAja</span>
+            </div>
+            <div className="qris-legal-text">
+              <ShieldCheck size={13} />
+              <span>Terhubung ke seluruh penyedia jasa pembayaran berizin Bank Indonesia</span>
+            </div>
           </div>
-          <div className="qris-legal-text">
-            <ShieldCheck size={13} />
-            <span>Terhubung ke seluruh penyedia jasa pembayaran berizin Bank Indonesia</span>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Action Buttons Toolbar */}
@@ -392,86 +396,108 @@ export function QrisCard({
       )}
 
       {/* Expandable Step-by-Step Payment Instructions */}
-      <div className="qris-guide-accordion">
-        <button
-          type="button"
-          className="guide-toggle-btn"
-          onClick={() => setShowFullGuide(!showFullGuide)}
-        >
-          <HelpCircle size={15} />
-          <span>Cara Mudah Bayar Menggunakan QRIS</span>
-          <span className="guide-chevron">{showFullGuide ? '▲' : '▼'}</span>
-        </button>
+      {!hideGuide && (
+        <QrisGuideAccordion
+          merchantName={merchantName}
+          formattedMoney={formattedMoney}
+          defaultOpen={false}
+        />
+      )}
+    </div>
+  );
+}
 
-        {showFullGuide && (
-          <div className="guide-content-panel">
-            <div className="guide-tabs">
-              <button
-                type="button"
-                className={`guide-tab ${activeTab === 'ewallet' ? 'active' : ''}`}
-                onClick={() => setActiveTab('ewallet')}
-              >
-                <Wallet size={14} />
-                <span>GoPay / OVO / DANA / ShopeePay</span>
-              </button>
-              <button
-                type="button"
-                className={`guide-tab ${activeTab === 'mbanking' ? 'active' : ''}`}
-                onClick={() => setActiveTab('mbanking')}
-              >
-                <Smartphone size={14} />
-                <span>BCA / Mandiri / BRI / BNI</span>
-              </button>
-            </div>
+export function QrisGuideAccordion({
+  merchantName,
+  formattedMoney,
+  defaultOpen = false,
+}: {
+  merchantName: string;
+  formattedMoney: string | null;
+  defaultOpen?: boolean;
+}) {
+  const [showFullGuide, setShowFullGuide] = useState(defaultOpen);
+  const [activeTab, setActiveTab] = useState<'ewallet' | 'mbanking'>('ewallet');
 
-            <div className="guide-steps-list">
-              {activeTab === 'ewallet' ? (
-                <ol>
-                  <li>Buka aplikasi GoPay, OVO, DANA, atau ShopeePay di smartphone Anda.</li>
-                  <li>
-                    Pilih menu <strong>Bayar</strong> atau <strong>Scan QR</strong> di halaman
-                    utama.
-                  </li>
-                  <li>
-                    Arahkan kamera ke kode QRIS di atas, atau ketuk ikon <strong>Galeri</strong>{' '}
-                    jika Anda sudah mengunduh kodenya.
-                  </li>
-                  <li>
-                    Periksa nama toko tertulis <strong>{merchantName}</strong>.
-                  </li>
-                  <li>
-                    Pastikan nominal pembayaran{' '}
-                    <strong>{formattedMoney || 'sesuai pesanan'}</strong>.
-                  </li>
-                  <li>Konfirmasi pembayaran dan masukkan PIN transaksi Anda. Selesai!</li>
-                </ol>
-              ) : (
-                <ol>
-                  <li>
-                    Buka aplikasi Mobile Banking (BCA Mobile, Livin' Mandiri, BRImo, atau Wondr
-                    BNI).
-                  </li>
-                  <li>
-                    Ketuk tombol <strong>QRIS</strong> atau menu <strong>Pindai QR</strong> di layar
-                    beranda.
-                  </li>
-                  <li>Scan langsung kode QRIS di atas atau upload dari galeri ponsel Anda.</li>
-                  <li>
-                    Pastikan nama merchant adalah <strong>{merchantName}</strong>.
-                  </li>
-                  <li>
-                    Masukkan nominal pembayaran{' '}
-                    <strong>{formattedMoney || 'sesuai pesanan'}</strong>.
-                  </li>
-                  <li>
-                    Masukkan PIN Mobile Banking Anda. Simpan bukti transfer untuk dikonfirmasi.
-                  </li>
-                </ol>
-              )}
-            </div>
+  return (
+    <div className="qris-guide-accordion">
+      <button
+        type="button"
+        className="guide-toggle-btn"
+        onClick={() => setShowFullGuide(!showFullGuide)}
+      >
+        <HelpCircle size={15} />
+        <span>Cara Mudah Bayar Menggunakan QRIS</span>
+        <span className="guide-chevron">{showFullGuide ? '▲' : '▼'}</span>
+      </button>
+
+      {showFullGuide && (
+        <div className="guide-content-panel">
+          <div className="guide-tabs">
+            <button
+              type="button"
+              className={`guide-tab ${activeTab === 'ewallet' ? 'active' : ''}`}
+              onClick={() => setActiveTab('ewallet')}
+            >
+              <Wallet size={14} />
+              <span>GoPay / OVO / DANA / ShopeePay</span>
+            </button>
+            <button
+              type="button"
+              className={`guide-tab ${activeTab === 'mbanking' ? 'active' : ''}`}
+              onClick={() => setActiveTab('mbanking')}
+            >
+              <Smartphone size={14} />
+              <span>BCA / Mandiri / BRI / BNI</span>
+            </button>
           </div>
-        )}
-      </div>
+
+          <div className="guide-steps-list">
+            {activeTab === 'ewallet' ? (
+              <ol>
+                <li>Buka aplikasi GoPay, OVO, DANA, atau ShopeePay di smartphone Anda.</li>
+                <li>
+                  Pilih menu <strong>Bayar</strong> atau <strong>Scan QR</strong> di halaman utama.
+                </li>
+                <li>
+                  Arahkan kamera ke kode QRIS di atas, atau ketuk ikon <strong>Galeri</strong> jika
+                  Anda sudah mengunduh kodenya.
+                </li>
+                <li>
+                  Periksa nama toko tertulis <strong>{merchantName}</strong>.
+                </li>
+                <li>
+                  Pastikan nominal pembayaran{' '}
+                  <strong>{formattedMoney || 'sesuai pesanan'}</strong>.
+                </li>
+                <li>Konfirmasi pembayaran dan masukkan PIN transaksi Anda. Selesai!</li>
+              </ol>
+            ) : (
+              <ol>
+                <li>
+                  Buka aplikasi Mobile Banking (BCA Mobile, Livin&apos; Mandiri, BRImo, atau Wondr
+                  BNI).
+                </li>
+                <li>
+                  Ketuk tombol <strong>QRIS</strong> atau menu <strong>Pindai QR</strong> di layar
+                  beranda.
+                </li>
+                <li>Scan langsung kode QRIS di atas atau upload dari galeri ponsel Anda.</li>
+                <li>
+                  Pastikan nama merchant adalah <strong>{merchantName}</strong>.
+                </li>
+                <li>
+                  Masukkan nominal pembayaran{' '}
+                  <strong>{formattedMoney || 'sesuai pesanan'}</strong>.
+                </li>
+                <li>
+                  Masukkan PIN Mobile Banking Anda. Simpan bukti transfer untuk dikonfirmasi.
+                </li>
+              </ol>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

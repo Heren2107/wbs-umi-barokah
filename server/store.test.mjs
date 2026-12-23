@@ -84,7 +84,7 @@ test('store API persists catalog, cart, orders, stock history, payments, and aud
         username: 'budi_store',
         email: 'budi@example.com',
         phone: '081234567890',
-        password: 'password-budi-aman',
+        password: 'password-budi-aman-1',
       },
     });
     assert.equal(register.status, 201);
@@ -266,7 +266,7 @@ async function setupOrders() {
           username,
           email: `${username}@example.com`,
           phone,
-          password: 'password-pelanggan-aman',
+          password: 'password-pelanggan-aman-1',
         },
       }),
     );

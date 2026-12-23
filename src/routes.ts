@@ -25,6 +25,7 @@ export type Page =
   | 'admin'
   | 'admin-products'
   | 'admin-orders'
+  | 'admin-order-detail'
   | 'accounts'
   | 'owner'
   | 'owner-reports'
@@ -40,11 +41,12 @@ const pages: Record<Page, { path: string; access: Visitor[] }> = {
   tracking: { path: '/pesanan', access: ['customer'] },
   'order-detail': { path: '/pesanan/:id', access: ['customer'] },
   history: { path: '/riwayat', access: ['customer'] },
-  profile: { path: '/profil', access: ['customer', 'admin', 'owner'] },
+  profile: { path: '/profil', access: ['customer', 'owner'] },
   admin: { path: '/admin', access: ['admin'] },
   'admin-products': { path: '/admin/produk', access: ['admin'] },
   'admin-orders': { path: '/admin/pesanan', access: ['admin'] },
-  accounts: { path: '/admin/pengguna', access: ['admin'] },
+  'admin-order-detail': { path: '/admin/pesanan/:id', access: ['admin'] },
+  accounts: { path: '/owner/admin', access: ['owner'] },
   owner: { path: '/owner', access: ['owner'] },
   'owner-reports': { path: '/laporan', access: ['owner', 'admin'] },
   'not-found': { path: '*', access: ['guest', 'customer', 'admin', 'owner'] },
