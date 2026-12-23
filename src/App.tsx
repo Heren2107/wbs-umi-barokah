@@ -7,11 +7,15 @@
  * 2. Konstanta, Data Awal, & Fungsi Utilitas
  * 3. Komponen Utama App (State, Efek Sinkronisasi API, & Handler Aksi)
  * 4. Tampilan Halaman per Peran (Pengunjung/Pelanggan, Admin, Owner)
- * 5. Modal Dialog (Checkout, Produk, Stok, Pembatalan, Penolakan QRIS)
+ * 5. Modal Dialog (Produk, Stok, Alamat, Pembatalan, Penolakan QRIS)
  * 6. Subkomponen Pendukung (OrderCard & SalesChart)
+ *
+ * Daftar URL dan hak akses tiap halaman ada di src/routes.ts.
  */
 
-import { startTransition, useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { Navigate, useLocation, useNavigate, useNavigationType } from 'react-router';
 import {
   ArrowDownRight,
   ArrowRight,
@@ -56,6 +60,8 @@ import {
 } from 'lucide-react';
 import { QrisCard } from './components/QrisCard';
 import { QrisModal } from './components/QrisModal';
+import { canAccessPage, getHomePage, matchPage, pagePath } from './routes';
+import type { Page, UserRole } from './routes';
 import { compressImageFile } from './utils/image';
 import { formatRupiah } from './utils/qris';
 
@@ -63,21 +69,18 @@ import { formatRupiah } from './utils/qris';
 // 1. Tipe Data & Interface
 // ============================================================================
 
-type Page =
-  | 'shop'
-  | 'cart'
-  | 'product-detail'
-  | 'tracking'
-  | 'history'
-  | 'order-detail'
-  | 'admin'
-  | 'admin-products'
-  | 'admin-orders'
-  | 'owner'
-  | 'owner-reports'
-  | 'profile'
-  | 'accounts';
-type UserRole = 'customer' | 'admin' | 'owner';
+interface PendingPurchase {
+  productId: string;
+  quantity: number;
+}
+
+/** Data yang ikut disimpan di riwayat browser, sehingga tetap ada setelah refresh. */
+interface NavigationState {
+  from?: string;
+  purchase?: PendingPurchase;
+  returnTo?: 'tracking' | 'history';
+}
+
 type PaymentMethod = 'QRIS' | 'Tunai';
 type OrderStatus =
   | 'Menunggu pembayaran'
@@ -331,28 +334,6 @@ function canCustomerCancelOrder(order: Order): boolean {
   return order.service === 'Diantar manual' && !order.deliveryConfirmed && !order.paymentProof;
 }
 
-function canAccessPage(role: UserRole, page: Page): boolean {
-  if (page === 'profile') return true;
-  if (role === 'customer')
-    return (
-      page === 'shop' ||
-      page === 'cart' ||
-      page === 'product-detail' ||
-      page === 'tracking' ||
-      page === 'history' ||
-      page === 'order-detail'
-    );
-  if (role === 'admin')
-    return (
-      page === 'admin' ||
-      page === 'admin-products' ||
-      page === 'admin-orders' ||
-      page === 'owner-reports' ||
-      page === 'accounts'
-    );
-  return page === 'owner' || page === 'owner-reports';
-}
-
 async function readAuthResponse(response: Response): Promise<AuthResponse> {
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new Error('Layanan login belum aktif. Restart server dengan menjalankan npm run dev.');
@@ -374,12 +355,13 @@ function loadData<T>(key: string, fallback: T): T {
 // ============================================================================
 
 function App() {
-  const [page, setPageState] = useState<Page>('shop');
-  const [pendingPage, setPendingPage] = useState<Page | null>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const navigationType = useNavigationType();
+  const navigationState = location.state as NavigationState | null;
+  const { page: routePage, id: routeId } = matchPage(location.pathname);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authName, setAuthName] = useState('');
@@ -402,18 +384,13 @@ function App() {
   const [storeReady, setStoreReady] = useState(false);
   const [cart, setCart] = useState<Record<string, number>>({});
   const cartLoadedRef = useRef(false);
-  const [pendingPurchase, setPendingPurchase] = useState<{
-    productId: string;
-    quantity: number;
-  } | null>(null);
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const pendingPurchaseRef = useRef<PendingPurchase | null>(null);
   const [selectedQuantity, setSelectedQuantity] = useState(1);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('Semua');
   const [sort, setSort] = useState('Terbaru');
   const [catalogPage, setCatalogPage] = useState(1);
   const [hideOutOfStock, setHideOutOfStock] = useState(false);
-  const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutNote, setCheckoutNote] = useState('');
   const [addProductOpen, setAddProductOpen] = useState(false);
   const [newProductImageData, setNewProductImageData] = useState('');
@@ -432,10 +409,6 @@ function App() {
   const [newCategoryDescription, setNewCategoryDescription] = useState('');
   const [trackQuery, setTrackQuery] = useState('');
   const [historyQuery, setHistoryQuery] = useState('');
-  const [selectedOrderId, setSelectedOrderId] = useState('');
-  const [orderDetailReturnPage, setOrderDetailReturnPage] = useState<'tracking' | 'history'>(
-    'tracking',
-  );
   const [adminCategory, setAdminCategory] = useState('Semua');
   const [adminOrderStatus, setAdminOrderStatus] = useState('Semua');
   const [adminOrderPayment, setAdminOrderPayment] = useState('Semua');
@@ -481,6 +454,60 @@ function App() {
   const cancelledOrderIds = useRef(new Set<string>());
   const [notice, setNotice] = useState('');
 
+  const homePage = getHomePage(user?.role ?? 'guest');
+  const currentSelectedProduct =
+    routePage === 'product-detail'
+      ? (products.find((product) => product.id === routeId) ?? null)
+      : null;
+  const redirect = getRedirect();
+  const waitingForData =
+    routePage === 'login' || routePage === 'register'
+      ? !authReady
+      : routePage === 'product-detail'
+        ? !currentSelectedProduct && !storeReady
+        : ['cart', 'checkout', 'tracking', 'history', 'order-detail'].includes(routePage) &&
+          !storeReady;
+  /** Halaman yang boleh ditampilkan sekarang; 'loading' selama sesi atau data masih dimuat. */
+  const page: Page | 'loading' =
+    redirect || waitingForData || !canAccessPage(user?.role ?? 'guest', routePage)
+      ? 'loading'
+      : routePage;
+
+  function getRedirect(): { to: string; state?: NavigationState } | null {
+    if (!authReady) return null;
+    if (!canAccessPage(user?.role ?? 'guest', routePage)) {
+      if (!user) return { to: pagePath('login'), state: { from: location.pathname } };
+      if (routePage === 'login' || routePage === 'register') {
+        if (navigationState?.purchase && user.role === 'customer') return { to: pagePath('cart') };
+        const from = navigationState?.from;
+        if (from && canAccessPage(user.role, matchPage(from).page)) return { to: from };
+      }
+      return { to: pagePath(homePage) };
+    }
+    if (routePage === 'checkout' && storeReady && !products.some(({ id }) => cart[id])) {
+      return { to: pagePath('cart') };
+    }
+    return null;
+  }
+
+  useLayoutEffect(() => {
+    // Tombol back/forward memakai posisi scroll yang dipulihkan browser.
+    if (navigationType !== 'POP') window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [location.key, navigationType]);
+  useEffect(() => {
+    setShowLoginPassword(false);
+    setAddProductOpen(false);
+    setEditingProduct(null);
+    setStockModalProduct(null);
+    setAdminCancelOrderTarget(null);
+    setRejectionOrder(null);
+    setRejectionReason('');
+    setCustomRejectionReason('');
+    setResetAccountTarget(null);
+    setQrisModalOpen(false);
+    setDeliveryAddressOpen(false);
+    setSelectedQuantity(1);
+  }, [location.pathname]);
   useEffect(() => {
     let active = true;
     fetch('/api/auth/me')
@@ -488,16 +515,7 @@ function App() {
         if (response.status === 401) return;
         const result = await readAuthResponse(response);
         if (!response.ok) throw new Error(result.error || 'Gagal memeriksa sesi login.');
-        if (active && result.user) {
-          setUser(result.user);
-          setPageState(
-            result.user.role === 'admin'
-              ? 'admin'
-              : result.user.role === 'owner'
-                ? 'owner'
-                : 'shop',
-          );
-        }
+        if (active && result.user) setUser(result.user);
       })
       .catch((error: unknown) => {
         if (active) {
@@ -579,7 +597,13 @@ function App() {
         if (data.settings.merchantName) setMerchantName(data.settings.merchantName);
       }
       if (syncCart && data.cart && typeof data.cart === 'object') {
-        setCart(data.cart);
+        const nextCart: Record<string, number> = { ...data.cart };
+        const purchase = pendingPurchaseRef.current;
+        if (purchase && user?.role === 'customer') {
+          nextCart[purchase.productId] = (nextCart[purchase.productId] ?? 0) + purchase.quantity;
+          pendingPurchaseRef.current = null;
+        }
+        setCart(nextCart);
         cartLoadedRef.current = true;
       }
       setStoreReady(true);
@@ -591,6 +615,7 @@ function App() {
   useEffect(() => {
     if (!authReady) return;
     cartLoadedRef.current = false;
+    setStoreReady(false);
     void refreshStore(true);
     const timerId = window.setInterval(() => {
       void refreshStore(false);
@@ -624,12 +649,12 @@ function App() {
   }, [orders]);
   useEffect(() => localStorage.setItem('umi-theme', JSON.stringify(theme)), [theme]);
   useEffect(() => {
-    if (checkoutOpen && service === 'Diantar manual') setDeliveryAddressOpen(true);
-  }, [checkoutOpen, deliveryAddress, service]);
+    if (page === 'checkout' && service === 'Diantar manual') setDeliveryAddressOpen(true);
+  }, [page, deliveryAddress, service]);
 
   async function submitAuth(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const registering = authMode === 'register';
+    const registering = routePage === 'register';
     if (registering && authPassword !== authConfirmPassword) {
       setAuthError('Password dan konfirmasi password tidak sama.');
       return;
@@ -656,24 +681,11 @@ function App() {
       if (!response.ok) throw new Error(result.error || 'Login gagal.');
       if (!result.user) throw new Error('Server tidak mengembalikan informasi akun.');
       const signedInUser = result.user;
+      // Setelah akun masuk, getRedirect() membawa pengguna ke halaman tujuannya.
+      pendingPurchaseRef.current =
+        signedInUser.role === 'customer' ? (navigationState?.purchase ?? null) : null;
       setUser(signedInUser);
       setShowLoginPassword(false);
-      const homePage: Page =
-        signedInUser.role === 'admin' ? 'admin' : signedInUser.role === 'owner' ? 'owner' : 'shop';
-      setPageState(
-        pendingPage && canAccessPage(signedInUser.role, pendingPage) ? pendingPage : homePage,
-      );
-      setPendingPage(null);
-      setAuthOpen(false);
-      if (pendingPurchase && signedInUser.role === 'customer') {
-        setCart((current) => ({
-          ...current,
-          [pendingPurchase.productId]:
-            (current[pendingPurchase.productId] ?? 0) + pendingPurchase.quantity,
-        }));
-        setPageState('cart');
-      }
-      setPendingPurchase(null);
       setAuthPassword('');
       setAuthConfirmPassword('');
       if (registering) {
@@ -698,20 +710,13 @@ function App() {
       const result = await readAuthResponse(response);
       if (!response.ok) throw new Error(result.error || 'Gagal keluar.');
       setUser(null);
-      setPageState('shop');
-      setPendingPage(null);
-      setAuthOpen(false);
+      navigate(pagePath('shop'), { replace: true });
       setShowLoginPassword(false);
       setCart({});
       setOrders([]);
       setStockHistories([]);
       setAuditLogs([]);
       cartLoadedRef.current = false;
-      setCheckoutOpen(false);
-      setAddProductOpen(false);
-      setQrisModalOpen(false);
-      setDeliveryAddressOpen(false);
-      setAuthMode('login');
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : 'Gagal keluar. Coba lagi.');
     } finally {
@@ -861,13 +866,11 @@ function App() {
     }
   }
 
-  function setPage(nextPage: Page) {
-    if (
-      (!user && nextPage !== 'shop' && nextPage !== 'product-detail') ||
-      (user && !canAccessPage(user.role, nextPage))
-    )
-      return;
-    if (page === nextPage) return;
+  function goToPage(nextPage: Page, id?: string, state?: NavigationState) {
+    const path = pagePath(nextPage, id);
+    if (path === location.pathname) return;
+    setAuthError('');
+    const go = () => navigate(path, { state });
     const transitionDocument = document as Document & {
       startViewTransition?: (callback: () => void) => {
         ready: Promise<void>;
@@ -876,20 +879,18 @@ function App() {
       };
     };
     if (!transitionDocument.startViewTransition) {
-      setPageState(nextPage);
+      go();
       return;
     }
     try {
-      const transition = transitionDocument.startViewTransition(() => {
-        startTransition(() => setPageState(nextPage));
-      });
+      const transition = transitionDocument.startViewTransition(() => flushSync(go));
       void Promise.allSettled([
         transition.ready,
         transition.updateCallbackDone,
         transition.finished,
       ]);
     } catch {
-      setPageState(nextPage);
+      go();
     }
   }
 
@@ -899,9 +900,6 @@ function App() {
     .filter((product) => cart[product.id])
     .map((product) => ({ ...product, quantity: cart[product.id] }));
   const cartTotal = cartItems.reduce((sum, product) => sum + product.price * product.quantity, 0);
-  const currentSelectedProduct = selectedProduct
-    ? (products.find((product) => product.id === selectedProduct.id) ?? selectedProduct)
-    : null;
   const selectedRemainingStock = currentSelectedProduct
     ? Math.max(0, currentSelectedProduct.stock - (cart[currentSelectedProduct.id] ?? 0))
     : 0;
@@ -985,7 +983,13 @@ function App() {
       adminCategory === 'Semua' ||
       (categoryAliases[adminCategory] ?? [adminCategory]).includes(product.category),
   );
-  const selectedCustomerOrder = visibleOrders.find((order) => order.id === selectedOrderId);
+  const selectedCustomerOrder =
+    routePage === 'order-detail' ? visibleOrders.find((order) => order.id === routeId) : undefined;
+  const orderDetailReturnPage =
+    navigationState?.returnTo ??
+    (selectedCustomerOrder && historyOrders.includes(selectedCustomerOrder)
+      ? 'history'
+      : 'tracking');
 
   function flash(message: string) {
     setNotice(message);
@@ -1020,16 +1024,10 @@ function App() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function openQuantityPicker(product: Product) {
-    setSelectedProduct(product);
-    setSelectedQuantity(1);
-    setPage('product-detail');
-  }
-
   function addSelectedToCart() {
-    if (!selectedProduct) return;
-    const currentProduct = products.find((product) => product.id === selectedProduct.id);
-    if (!currentProduct?.isActive) {
+    const currentProduct = currentSelectedProduct;
+    if (!currentProduct) return;
+    if (!currentProduct.isActive) {
       flash('Produk ini sedang tidak tersedia.');
       return;
     }
@@ -1043,13 +1041,9 @@ function App() {
       return;
     }
     if (!user) {
-      setPendingPurchase({ productId: selectedProduct.id, quantity: selectedQuantity });
-      setSelectedProduct(null);
-      setPage('shop');
-      setAuthMode('login');
-      setShowLoginPassword(false);
-      setAuthError('');
-      setAuthOpen(true);
+      goToPage('login', undefined, {
+        purchase: { productId: currentProduct.id, quantity: selectedQuantity },
+      });
       return;
     }
     setCart((current) => ({
@@ -1057,8 +1051,7 @@ function App() {
       [currentProduct.id]: (current[currentProduct.id] ?? 0) + selectedQuantity,
     }));
     flash(`${selectedQuantity} ${currentProduct.unit} ${currentProduct.name} ditambahkan.`);
-    setSelectedProduct(null);
-    setPage('shop');
+    goToPage('shop');
   }
 
   function updateQuantity(productId: string, change: number) {
@@ -1124,9 +1117,8 @@ function App() {
       if (Array.isArray(result.products)) setProducts(result.products);
       setCart({});
       setCheckoutNote('');
-      setCheckoutOpen(false);
       setTrackQuery(result.order?.id ?? '');
-      setPage('tracking');
+      navigate(pagePath('tracking'), { replace: true });
       flash(`Pesanan ${result.order?.id ?? ''} berhasil dibuat. Silakan selesaikan pembayaran.`);
     } catch {
       flash('Gagal menghubungi server. Coba lagi.');
@@ -1558,23 +1550,19 @@ function App() {
               { id: 'tracking', label: 'Pesanan', icon: ClipboardList },
               { id: 'history', label: 'Riwayat Pesanan', icon: Clock3 },
             ];
-  const homePage: Page =
-    user?.role === 'admin' ? 'admin' : user?.role === 'owner' ? 'owner' : 'shop';
-  const showingAuth = authOpen && !user;
+  const isActiveNav = (id: Page) =>
+    routePage === id ||
+    (id === 'shop' && ['cart', 'checkout', 'product-detail'].includes(routePage)) ||
+    (routePage === 'order-detail' && id === orderDetailReturnPage);
+  const showingAuth = page === 'login' || page === 'register';
 
   return (
-    <div
-      className={`app-shell ${showingAuth && authMode === 'register' ? 'register-shell' : ''}`}
-      data-theme={theme}
-    >
+    <div className={`app-shell ${page === 'register' ? 'register-shell' : ''}`} data-theme={theme}>
       {!showingAuth && (
         <header className="topbar">
           <button
             className="brand"
-            onClick={() => {
-              if (user) setPage(homePage);
-              else setPage('shop');
-            }}
+            onClick={() => goToPage(homePage)}
             aria-label="Umi Barokah Shop, ke beranda"
           >
             <span className="brand-mark">
@@ -1599,18 +1587,11 @@ function App() {
             {navItems.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
-                className={`nav-link ${page === id || ((page === 'cart' || page === 'product-detail') && id === 'shop') || (page === 'order-detail' && id === orderDetailReturnPage) ? 'active' : ''}`}
+                className={`nav-link ${isActiveNav(id) ? 'active' : ''}`}
                 onClick={() => {
-                  if (user) setPage(id);
-                  else if (id === 'shop') {
+                  if (!user && id === 'shop' && page === 'shop') {
                     document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' });
-                  } else {
-                    setPendingPage(id);
-                    setAuthMode('login');
-                    setShowLoginPassword(false);
-                    setAuthError('');
-                    setAuthOpen(true);
-                  }
+                  } else goToPage(id);
                 }}
               >
                 <Icon size={16} />
@@ -1631,7 +1612,7 @@ function App() {
             {user?.role === 'customer' && (
               <button
                 className="cart-button"
-                onClick={() => setPage('cart')}
+                onClick={() => goToPage('cart')}
                 aria-label={`Keranjang, ${cartCount} barang`}
               >
                 <ShoppingCart size={19} />
@@ -1640,15 +1621,7 @@ function App() {
               </button>
             )}
             {!user && (
-              <button
-                className="auth-login"
-                onClick={() => {
-                  setAuthMode('login');
-                  setShowLoginPassword(false);
-                  setAuthError('');
-                  setAuthOpen(true);
-                }}
-              >
+              <button className="auth-login" onClick={() => goToPage('login')}>
                 Masuk
               </button>
             )}
@@ -1662,11 +1635,28 @@ function App() {
       )}
 
       <main
-        className={`main-content ${showingAuth ? `auth-main ${authMode === 'register' ? 'register-main' : ''}` : ''}`}
+        className={`main-content ${showingAuth ? `auth-main ${page === 'register' ? 'register-main' : ''}` : ''}`}
       >
+        {/* --- Pengalihan, Pemuatan Data, & URL Tidak Dikenal --- */}
+        {redirect && <Navigate to={redirect.to} state={redirect.state} replace />}
+        {page === 'loading' && !redirect && (
+          <p className="page-subtitle" role="status">
+            Memuat halaman…
+          </p>
+        )}
+        {page === 'not-found' && (
+          <div className="empty-state large">
+            <CircleHelp size={28} />
+            <h3>Halaman tidak ditemukan</h3>
+            <p>Periksa kembali alamat yang dibuka.</p>
+            <button className="text-action" onClick={() => goToPage(homePage)}>
+              Kembali ke beranda <ArrowRight size={15} />
+            </button>
+          </div>
+        )}
         {/* --- Halaman Registrasi & Login --- */}
         {showingAuth &&
-          (authMode === 'register' ? (
+          (page === 'register' ? (
             <section className="auth-card register-card" aria-labelledby="register-title">
               <div className="register-form-panel">
                 <h1 id="register-title">Register</h1>
@@ -1758,24 +1748,14 @@ function App() {
                 <button
                   className="text-action register-switch"
                   type="button"
-                  onClick={() => {
-                    setAuthMode('login');
-                    setShowLoginPassword(false);
-                    setAuthError('');
-                  }}
+                  onClick={() => goToPage('login', undefined, navigationState ?? undefined)}
                 >
                   Sudah punya akun? Masuk
                 </button>
                 <button
                   className="text-action auth-switch"
                   type="button"
-                  onClick={() => {
-                    setAuthOpen(false);
-                    setPendingPage(null);
-                    setShowLoginPassword(false);
-                    setAuthError('');
-                    setPendingPurchase(null);
-                  }}
+                  onClick={() => goToPage('shop')}
                 >
                   Kembali melihat katalog
                 </button>
@@ -1850,40 +1830,23 @@ function App() {
               <button
                 className="text-action auth-switch"
                 type="button"
-                onClick={() => {
-                  setAuthMode('register');
-                  setShowLoginPassword(false);
-                  setAuthError('');
-                }}
+                onClick={() => goToPage('register', undefined, navigationState ?? undefined)}
               >
                 Belum punya akun pelanggan? Daftar
               </button>
               <button
                 className="text-action auth-switch"
                 type="button"
-                onClick={() => {
-                  setAuthOpen(false);
-                  setPendingPage(null);
-                  setShowLoginPassword(false);
-                  setAuthError('');
-                  setPendingPurchase(null);
-                }}
+                onClick={() => goToPage('shop')}
               >
                 Kembali melihat katalog
               </button>
             </section>
           ))}
         {/* --- Halaman Detail Produk --- */}
-        {!showingAuth && page === 'product-detail' && currentSelectedProduct && (
+        {page === 'product-detail' && currentSelectedProduct && (
           <section className="page-section product-detail-page">
-            <button
-              type="button"
-              className="product-detail-back"
-              onClick={() => {
-                setSelectedProduct(null);
-                setPage('shop');
-              }}
-            >
+            <button type="button" className="product-detail-back" onClick={() => goToPage('shop')}>
               <ChevronLeft size={17} /> Kembali ke katalog
             </button>
             <div className="product-detail-layout">
@@ -1986,8 +1949,18 @@ function App() {
             </div>
           </section>
         )}
+        {page === 'product-detail' && !currentSelectedProduct && (
+          <div className="empty-state large">
+            <CircleHelp size={28} />
+            <h3>Produk tidak ditemukan</h3>
+            <p>Produk mungkin sudah tidak tersedia di katalog.</p>
+            <button className="text-action" onClick={() => goToPage('shop')}>
+              Lihat katalog <ArrowRight size={15} />
+            </button>
+          </div>
+        )}
         {/* --- Halaman Beranda & Katalog Produk --- */}
-        {!showingAuth && page === 'shop' && (
+        {page === 'shop' && (
           <>
             <section className="welcome-row">
               <div>
@@ -2132,7 +2105,7 @@ function App() {
                       <div className="product-image-wrap">
                         <button
                           className="product-image-trigger"
-                          onClick={() => openQuantityPicker(product)}
+                          onClick={() => goToPage('product-detail', product.id)}
                           aria-label={`Lihat detail ${product.name}`}
                         >
                           <img src={product.image} alt={product.name} />
@@ -2171,7 +2144,7 @@ function App() {
                         <button
                           className="product-detail-button"
                           type="button"
-                          onClick={() => openQuantityPicker(product)}
+                          onClick={() => goToPage('product-detail', product.id)}
                         >
                           Lihat deskripsi lengkap
                         </button>
@@ -2203,7 +2176,7 @@ function App() {
                             <button
                               type="button"
                               className="add-button"
-                              onClick={() => openQuantityPicker(product)}
+                              onClick={() => goToPage('product-detail', product.id)}
                               disabled={!product.isActive || product.stock === 0}
                               aria-label={`Pilih jumlah ${product.name}`}
                               title={
@@ -2293,7 +2266,7 @@ function App() {
                 <h1>Keranjang belanja</h1>
                 <p className="page-subtitle">{cartCount} barang siap untuk checkout.</p>
               </div>
-              <button className="text-action cart-continue-button" onClick={() => setPage('shop')}>
+              <button className="text-action cart-continue-button" onClick={() => goToPage('shop')}>
                 <ChevronLeft size={16} /> Lanjut belanja
               </button>
             </div>
@@ -2355,7 +2328,7 @@ function App() {
                     <strong>{money(cartTotal)}</strong>
                   </div>
                   <small>Biaya pengantaran, bila ada, dibicarakan langsung dengan admin.</small>
-                  <button className="checkout-button" onClick={() => setCheckoutOpen(true)}>
+                  <button className="checkout-button" onClick={() => goToPage('checkout')}>
                     Lanjut ke checkout <ArrowRight size={17} />
                   </button>
                 </aside>
@@ -2365,11 +2338,137 @@ function App() {
                 <ShoppingBag size={30} />
                 <h3>Keranjang masih kosong</h3>
                 <p>Yuk, pilih kebutuhan yang kamu cari.</p>
-                <button className="text-action" onClick={() => setPage('shop')}>
+                <button className="text-action" onClick={() => goToPage('shop')}>
                   Kembali belanja <ArrowRight size={15} />
                 </button>
               </div>
             )}
+          </section>
+        )}
+
+        {/* --- Halaman Checkout --- */}
+        {page === 'checkout' && (
+          <section className="page-section cart-page">
+            <div className="page-heading">
+              <div>
+                <p className="eyebrow">SATU LANGKAH LAGI</p>
+                <h1>Konfirmasi pesanan</h1>
+              </div>
+              <button className="text-action cart-continue-button" onClick={() => goToPage('cart')}>
+                <ChevronLeft size={16} /> Kembali ke keranjang
+              </button>
+            </div>
+            <form className="checkout-form" onSubmit={placeOrder}>
+              <label className="form-label">
+                Nama penerima
+                <input
+                  required
+                  value={customer}
+                  onChange={(event) => setCustomer(event.target.value)}
+                  placeholder="Nama lengkap"
+                />
+              </label>
+              <label className="form-label">
+                Nomor WhatsApp
+                <input
+                  required
+                  type="tel"
+                  value={phone}
+                  onChange={(event) => setPhone(event.target.value)}
+                  placeholder="08xx xxxx xxxx"
+                />
+              </label>
+              <fieldset className="choice-field">
+                <legend>Cara menerima pesanan</legend>
+                <label className={`choice-card ${service === 'Ambil di toko' ? 'chosen' : ''}`}>
+                  <input
+                    type="radio"
+                    name="service"
+                    value="Ambil di toko"
+                    checked={service === 'Ambil di toko'}
+                    onChange={() => setService('Ambil di toko')}
+                  />
+                  <Store size={18} />
+                  <span>
+                    <strong>Ambil di toko</strong>
+                    <small>Admin memberi tahu saat siap</small>
+                  </span>
+                  <Check size={16} />
+                </label>
+                <label className={`choice-card ${service === 'Diantar manual' ? 'chosen' : ''}`}>
+                  <input
+                    type="radio"
+                    name="service"
+                    value="Diantar manual"
+                    checked={service === 'Diantar manual'}
+                    onChange={() => setService('Diantar manual')}
+                  />
+                  <Truck size={18} />
+                  <span>
+                    <strong>Diantar manual</strong>
+                    <small>Pengantaran dikoordinasikan langsung dengan admin</small>
+                  </span>
+                  <Check size={16} />
+                </label>
+              </fieldset>
+              <fieldset className="choice-field">
+                <legend>Metode pembayaran</legend>
+                <div className="payment-options">
+                  <label
+                    className={`payment-card qris-card-select ${payment === 'QRIS' ? 'chosen' : ''}`}
+                  >
+                    <span className="qris-recommend-badge">
+                      <Sparkles size={9} /> Rekomendasi
+                    </span>
+                    <input
+                      type="radio"
+                      name="payment"
+                      value="QRIS"
+                      checked={payment === 'QRIS'}
+                      onChange={() => setPayment('QRIS')}
+                    />
+                    <QrCode size={20} />
+                    <strong>QRIS (Non-Tunai)</strong>
+                    <small>BCA, Mandiri, BRI, GoPay, OVO, DANA, ShopeePay</small>
+                  </label>
+                  <label className={`payment-card ${payment === 'Tunai' ? 'chosen' : ''}`}>
+                    <input
+                      type="radio"
+                      name="payment"
+                      value="Tunai"
+                      checked={payment === 'Tunai'}
+                      onChange={() => setPayment('Tunai')}
+                    />
+                    <Banknote size={20} />
+                    <strong>Tunai</strong>
+                    <small>Saat ambil di toko / sesuai kurir</small>
+                  </label>
+                </div>
+              </fieldset>
+              <label className="form-label">
+                Catatan pesanan <span className="optional">opsional</span>
+                <input
+                  maxLength={255}
+                  value={checkoutNote}
+                  onChange={(event) => setCheckoutNote(event.target.value)}
+                  placeholder="Contoh: Bungkus terpisah atau titip di teras"
+                />
+              </label>
+              <div className="checkout-total">
+                <span>Total belanja</span>
+                <strong>{money(cartTotal)}</strong>
+              </div>
+              <button className="checkout-button" type="submit">
+                {payment === 'QRIS' ? 'Lanjut Bayar dengan QRIS' : 'Buat Pesanan'}{' '}
+                <ArrowRight size={17} />
+              </button>
+              <p className="checkout-note">
+                <CircleHelp size={14} />
+                {payment === 'QRIS'
+                  ? 'Kode QRIS resmi beserta nominal pesanan akan langsung ditampilkan untuk dipindai setelah pesanan dibuat.'
+                  : 'Pesanan akan disiapkan oleh toko. Pembayaran dilakukan secara tunai saat pengambilan atau pengantaran.'}
+              </p>
+            </form>
           </section>
         )}
 
@@ -2404,11 +2503,11 @@ function App() {
                 <h3>Tidak ada pesanan yang sedang berjalan</h3>
                 <p>Pesanan baru akan muncul di sini setelah checkout.</p>
                 {historyOrders.length > 0 && (
-                  <button className="text-action" onClick={() => setPage('history')}>
+                  <button className="text-action" onClick={() => goToPage('history')}>
                     Lihat riwayat pesanan <ArrowRight size={15} />
                   </button>
                 )}
-                <button className="text-action" onClick={() => setPage('shop')}>
+                <button className="text-action" onClick={() => goToPage('shop')}>
                   Lihat katalog <ArrowRight size={15} />
                 </button>
               </div>
@@ -2433,9 +2532,7 @@ function App() {
                     onCustomerMarkPaid={confirmPaymentByCustomer}
                     onCancel={cancelOrder}
                     onViewDetails={(selectedOrder) => {
-                      setSelectedOrderId(selectedOrder.id);
-                      setOrderDetailReturnPage('tracking');
-                      setPage('order-detail');
+                      goToPage('order-detail', selectedOrder.id, { returnTo: 'tracking' });
                     }}
                   />
                 ))}
@@ -2470,7 +2567,7 @@ function App() {
                 <ClipboardList size={30} />
                 <h3>Belum ada riwayat pesanan</h3>
                 <p>Pesanan selesai atau dibatalkan akan muncul di sini.</p>
-                <button className="text-action" onClick={() => setPage('tracking')}>
+                <button className="text-action" onClick={() => goToPage('tracking')}>
                   Lacak pesanan berjalan <ArrowRight size={15} />
                 </button>
               </div>
@@ -2493,9 +2590,7 @@ function App() {
                     adminPhone={adminPhone}
                     onAdvance={advanceOrder}
                     onViewDetails={(selectedOrder) => {
-                      setSelectedOrderId(selectedOrder.id);
-                      setOrderDetailReturnPage('history');
-                      setPage('order-detail');
+                      goToPage('order-detail', selectedOrder.id, { returnTo: 'history' });
                     }}
                   />
                 ))}
@@ -2518,7 +2613,7 @@ function App() {
             </div>
             <button
               className="text-action back-to-history"
-              onClick={() => setPage(orderDetailReturnPage)}
+              onClick={() => goToPage(orderDetailReturnPage)}
             >
               <ChevronLeft size={15} /> Kembali ke{' '}
               {orderDetailReturnPage === 'tracking' ? 'pesanan' : 'riwayat'}
@@ -2563,7 +2658,7 @@ function App() {
                 <CircleHelp size={28} />
                 <h3>Pesanan tidak ditemukan</h3>
                 <p>Pesanan mungkin tidak tersedia di akun ini.</p>
-                <button className="text-action" onClick={() => setPage(orderDetailReturnPage)}>
+                <button className="text-action" onClick={() => goToPage(orderDetailReturnPage)}>
                   Kembali ke daftar pesanan <ArrowRight size={15} />
                 </button>
               </div>
@@ -2996,7 +3091,7 @@ function App() {
                       </span>
                     </h2>
                   </div>
-                  <button className="quiet-button" onClick={() => setPage('admin-orders')}>
+                  <button className="quiet-button" onClick={() => goToPage('admin-orders')}>
                     Semua pesanan <ArrowRight size={14} />
                   </button>
                 </div>
@@ -3474,7 +3569,7 @@ function App() {
               </span>
               <button
                 className="primary-button owner-report-link"
-                onClick={() => setPage('owner-reports')}
+                onClick={() => goToPage('owner-reports')}
               >
                 <Download size={15} /> Laporan penjualan
               </button>
@@ -3792,144 +3887,8 @@ function App() {
       )}
 
       {/* ====================================================================
-          5. Modal Dialog (Checkout, Produk, Stok, Pembatalan, Penolakan QRIS)
+          5. Modal Dialog (Produk, Stok, Alamat, Pembatalan, Penolakan QRIS)
          ==================================================================== */}
-      {checkoutOpen && (
-        <div
-          className="overlay modal-overlay"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setCheckoutOpen(false);
-          }}
-        >
-          <section className="modal checkout-modal">
-            <div className="modal-heading">
-              <div>
-                <p className="eyebrow">SATU LANGKAH LAGI</p>
-                <h2>Konfirmasi pesanan</h2>
-              </div>
-              <button
-                className="icon-button"
-                onClick={() => setCheckoutOpen(false)}
-                aria-label="Tutup"
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <form onSubmit={placeOrder}>
-              <label className="form-label">
-                Nama penerima
-                <input
-                  required
-                  value={customer}
-                  onChange={(event) => setCustomer(event.target.value)}
-                  placeholder="Nama lengkap"
-                />
-              </label>
-              <label className="form-label">
-                Nomor WhatsApp
-                <input
-                  required
-                  type="tel"
-                  value={phone}
-                  onChange={(event) => setPhone(event.target.value)}
-                  placeholder="08xx xxxx xxxx"
-                />
-              </label>
-              <fieldset className="choice-field">
-                <legend>Cara menerima pesanan</legend>
-                <label className={`choice-card ${service === 'Ambil di toko' ? 'chosen' : ''}`}>
-                  <input
-                    type="radio"
-                    name="service"
-                    value="Ambil di toko"
-                    checked={service === 'Ambil di toko'}
-                    onChange={() => setService('Ambil di toko')}
-                  />
-                  <Store size={18} />
-                  <span>
-                    <strong>Ambil di toko</strong>
-                    <small>Admin memberi tahu saat siap</small>
-                  </span>
-                  <Check size={16} />
-                </label>
-                <label className={`choice-card ${service === 'Diantar manual' ? 'chosen' : ''}`}>
-                  <input
-                    type="radio"
-                    name="service"
-                    value="Diantar manual"
-                    checked={service === 'Diantar manual'}
-                    onChange={() => setService('Diantar manual')}
-                  />
-                  <Truck size={18} />
-                  <span>
-                    <strong>Diantar manual</strong>
-                    <small>Pengantaran dikoordinasikan langsung dengan admin</small>
-                  </span>
-                  <Check size={16} />
-                </label>
-              </fieldset>
-              <fieldset className="choice-field">
-                <legend>Metode pembayaran</legend>
-                <div className="payment-options">
-                  <label
-                    className={`payment-card qris-card-select ${payment === 'QRIS' ? 'chosen' : ''}`}
-                  >
-                    <span className="qris-recommend-badge">
-                      <Sparkles size={9} /> Rekomendasi
-                    </span>
-                    <input
-                      type="radio"
-                      name="payment"
-                      value="QRIS"
-                      checked={payment === 'QRIS'}
-                      onChange={() => setPayment('QRIS')}
-                    />
-                    <QrCode size={20} style={{ color: '#cc1824' }} />
-                    <strong>QRIS (Non-Tunai)</strong>
-                    <small>BCA, Mandiri, BRI, GoPay, OVO, DANA, ShopeePay</small>
-                  </label>
-                  <label className={`payment-card ${payment === 'Tunai' ? 'chosen' : ''}`}>
-                    <input
-                      type="radio"
-                      name="payment"
-                      value="Tunai"
-                      checked={payment === 'Tunai'}
-                      onChange={() => setPayment('Tunai')}
-                    />
-                    <Banknote size={20} />
-                    <strong>Tunai</strong>
-                    <small>Saat ambil di toko / sesuai kurir</small>
-                  </label>
-                </div>
-              </fieldset>
-              <label className="form-label">
-                Catatan pesanan <span className="optional">opsional</span>
-                <input
-                  maxLength={255}
-                  value={checkoutNote}
-                  onChange={(event) => setCheckoutNote(event.target.value)}
-                  placeholder="Contoh: Bungkus terpisah atau titip di teras"
-                />
-              </label>
-              <div className="checkout-total">
-                <span>Total belanja</span>
-                <strong>{money(cartTotal)}</strong>
-              </div>
-              <button className="checkout-button" type="submit">
-                {payment === 'QRIS' ? 'Lanjut Bayar dengan QRIS' : 'Buat Pesanan'}{' '}
-                <ArrowRight size={17} />
-              </button>
-              <p className="checkout-note">
-                <CircleHelp size={14} />
-                {payment === 'QRIS'
-                  ? 'Kode QRIS resmi beserta nominal pesanan akan langsung ditampilkan untuk dipindai setelah pesanan dibuat.'
-                  : 'Pesanan akan disiapkan oleh toko. Pembayaran dilakukan secara tunai saat pengambilan atau pengantaran.'}
-              </p>
-            </form>
-          </section>
-        </div>
-      )}
-
       {addProductOpen && (
         <div
           className="overlay modal-overlay"
@@ -4434,8 +4393,8 @@ function App() {
             <button
               key={id}
               type="button"
-              className={`mobile-nav-item ${page === id || ((page === 'cart' || page === 'product-detail') && id === 'shop') || (page === 'order-detail' && id === orderDetailReturnPage) ? 'active' : ''}`}
-              onClick={() => setPage(id)}
+              className={`mobile-nav-item ${isActiveNav(id) ? 'active' : ''}`}
+              onClick={() => goToPage(id)}
             >
               <Icon size={18} />
               <span>{label}</span>

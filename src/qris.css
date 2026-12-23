@@ -943,6 +943,9 @@
   background: #f0fdf4;
   box-shadow: 0 4px 14px rgba(16, 185, 129, 0.12);
 }
+.qris-card-select > svg {
+  color: var(--qris-red);
+}
 .qris-recommend-badge {
   position: absolute;
   top: 6px;
@@ -1250,4 +1253,71 @@
 }
 .app-shell[data-theme='dark'] .mobile-bottom-nav .mobile-nav-item.active {
   color: #34d399;
+}
+.app-shell[data-theme='dark'] .channels-title,
+.app-shell[data-theme='dark'] .qris-legal-text,
+.app-shell[data-theme='dark'] .guide-chevron,
+.app-shell[data-theme='dark'] .qris-modal-desc,
+.app-shell[data-theme='dark'] .amount-tip {
+  color: #a1ada2;
+}
+.app-shell[data-theme='dark'] .channel-pill.bca {
+  color: #7cb8f0;
+}
+.app-shell[data-theme='dark'] .channel-pill.bri {
+  color: #38bdf8;
+}
+.app-shell[data-theme='dark'] .channel-pill.bni {
+  color: #fb923c;
+}
+.app-shell[data-theme='dark'] .channel-pill.ovo {
+  color: #b69df0;
+}
+.app-shell[data-theme='dark'] .channel-pill.dana {
+  color: #5ab4f5;
+}
+.app-shell[data-theme='dark'] .channel-pill.shopeepay {
+  color: #ff8a70;
+}
+.app-shell[data-theme='dark'] .channel-pill.linkaja {
+  color: #ff8a8f;
+}
+.app-shell[data-theme='dark'] .qris-card-select > svg {
+  color: #f87171;
+}
+.app-shell[data-theme='dark'] .stepper-step.completed {
+  color: #6ee7b7;
+}
+.app-shell[data-theme='dark'] .stepper-step.current {
+  color: #38bdf8;
+}
+.app-shell[data-theme='dark'] .stepper-dot {
+  background: #334239;
+  color: #c5d0c4;
+}
+.app-shell[data-theme='dark'] .stepper-step.completed .stepper-dot {
+  background: #10b981;
+  color: #052e1b;
+}
+.app-shell[data-theme='dark'] .stepper-step.current .stepper-dot {
+  background: #0369a1;
+  color: #ffffff;
+}
+.app-shell[data-theme='dark'] .stepper-line:not(.completed) {
+  background: #334239;
+}
+.app-shell[data-theme='dark'] .proof-preview-card,
+.app-shell[data-theme='dark'] .cart-shipping-meter {
+  background: #14291c;
+  border-color: #23653b;
+}
+.app-shell[data-theme='dark'] .proof-status-pill,
+.app-shell[data-theme='dark'] .meter-text {
+  color: #86efac;
+}
+.app-shell[data-theme='dark'] .meter-bar-track {
+  background: #24402e;
+}
+.app-shell[data-theme='dark'] .proof-error-msg {
+  color: #fca5a5;
 }

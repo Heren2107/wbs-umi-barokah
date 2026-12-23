@@ -42,6 +42,7 @@ Berisi seluruh tampilan web yang berjalan di browser pengguna (Pengunjung, Pelan
 | `index.html` | HTML Entry | Kerangka halaman web utama, memuat font Google (*Plus Jakarta Sans*, *DM Sans*, *Manrope*), metadata SEO, ikon tab, dan elemen `<div id="root">` tempat React dirender. |
 | `src/index.tsx` | TypeScript Entry | Titik awal (*bootstrap*) React yang memasang komponen `App` ke dalam `#root` di `index.html` dan memuat `styles.css`. |
 | `src/App.tsx` | React Component Utama | Pusat seluruh halaman aplikasi: Katalog & Detail Produk, Login/Registrasi, Keranjang & Checkout, Pelacakan & Riwayat Pesanan, Dashboard Admin, Kelola Produk/Kategori/Stok/Pesanan/Pengguna/Audit Log, serta Dashboard & Laporan Penjualan Owner/Admin. |
+| `src/routes.ts` | Konfigurasi Rute | Daftar URL setiap halaman (React Router) beserta peran yang boleh membukanya. Ubah file ini untuk menambah halaman atau mengganti URL. |
 | `src/components/QrisCard.tsx` | React Component | Komponen kartu QRIS interaktif standar ASPI/Bank Indonesia: menampilkan QR dinamis atau gambar stiker toko, salin nominal, unduh QR, hitung mundur batas waktu bayar 24 jam, unggah bukti transfer, dan panduan bayar. |
 | `src/components/QrisModal.tsx` | React Component | Jendela dialog (*modal*) untuk menampilkan pratinjau `QrisCard` secara layar penuh (misalnya dari halaman pengaturan Admin). |
 | `src/utils/qris.ts` | Utility TypeScript | Logika teknis QRIS: perhitungan checksum `CRC-16/CCITT-FALSE`, pembentuk string payload EMVCo QRIS, pembuat gambar QR via `qrcode`, generator gambar PNG siap unduh (`canvas`), format Rupiah, dan pembuat tautan konfirmasi WhatsApp manual. |
@@ -75,11 +76,11 @@ File pengaturan yang mengatur cara proyek dijalankan, dikompilasi, diformat, dan
 
 | File | Jenis | Masuk Git? | Fungsi Utama |
 | :--- | :--- | :---: | :--- |
-| `package.json` | Konfigurasi npm | Ya | Menyimpan identitas proyek, syarat versi Node.js (`>=22.13.0`), daftar dependensi (`react`, `lucide-react`, `qrcode`, `@neondatabase/serverless`, `vite`, `typescript`, `prettier`), serta perintah skrip (`dev`, `build`, `test`, `start`, `format`). |
+| `package.json` | Konfigurasi npm | Ya | Menyimpan identitas proyek, syarat versi Node.js (`>=22.13.0`), daftar dependensi (`react`, `react-router`, `lucide-react`, `qrcode`, `@neondatabase/serverless`, `vite`, `typescript`, `prettier`), serta perintah skrip (`dev`, `build`, `test`, `start`, `format`). |
 | `package-lock.json` | Lockfile npm | Ya | Mengunci versi eksak seluruh paket beserta sub-dependensinya agar semua laptop tim dan server Vercel memasang versi yang identik. |
 | `vite.config.mjs` | Konfigurasi Vite | Ya | Mengatur bundler Vite untuk pengembangan lokal (`npm run dev`), memuat `.env`, dan memasang middleware lokal `/api/auth/*` serta `/api/store/*` langsung di port `5173` tanpa perlu menjalankan 2 server terpisah. |
 | `tsconfig.json` | Konfigurasi TypeScript | Ya | Mengatur aturan pemeriksaan tipe TypeScript (`strict: true`, target `ES2022`, JSX React) untuk seluruh kode di folder `src/`. |
-| `vercel.json` | Konfigurasi Vercel | Ya | Memberi tahu Vercel perintah build (`npm run build`) dan folder output frontend (`dist`). |
+| `vercel.json` | Konfigurasi Vercel | Ya | Memberi tahu Vercel perintah build (`npm run build`), folder output frontend (`dist`), dan rewrite semua URL selain `/api/*` ke `index.html` agar halaman tetap terbuka saat di-refresh. |
 | `.env.example` | Template Environment | Ya | Contoh daftar variabel lingkungan (`DB_PATH`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `OWNER_USERNAME`, `OWNER_PASSWORD`) sebagai panduan bagi anggota tim. |
 | `.env` | Variabel Rahasia Lokal | **Tidak** | Berisi kredensial Admin/Owner lokal dan lokasi database SQLite di laptop masing-masing. **Jangan pernah di-commit ke Git.** |
 | `.gitignore` | Aturan Git | Ya | Mencegah file rahasia & folder hasil generate (`.env`, `data/`, `dist/`, `node_modules/`, `.vercel`, `*.tsbuildinfo`) ikut terkirim ke GitHub. |
