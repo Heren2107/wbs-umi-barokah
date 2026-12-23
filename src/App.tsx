@@ -339,6 +339,26 @@ function canCustomerCancelOrder(order: Order): boolean {
   return order.service === 'Diantar manual' && !order.deliveryConfirmed && !order.paymentProof;
 }
 
+function canAccessPage(role: UserRole, page: Page): boolean {
+  if (page === 'profile') return role === 'customer';
+  if (role === 'customer')
+    return (
+      page === 'shop' ||
+      page === 'cart' ||
+      page === 'product-detail' ||
+      page === 'tracking' ||
+      page === 'history' ||
+      page === 'order-detail'
+    );
+  if (role === 'admin')
+    return (
+      page === 'admin' ||
+      page === 'admin-products' ||
+      page === 'admin-orders'
+    );
+  return page === 'owner' || page === 'owner-reports' || page === 'accounts';
+}
+
 async function readAuthResponse(response: Response): Promise<AuthResponse> {
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new Error('Layanan login belum aktif. Restart server dengan menjalankan npm run dev.');
@@ -424,6 +444,7 @@ function App() {
   const [rejectionOrder, setRejectionOrder] = useState<Order | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [customRejectionReason, setCustomRejectionReason] = useState('');
+  const [lowStockOpen, setLowStockOpen] = useState(false);
   const [reportFrom, setReportFrom] = useState('');
   const [reportTo, setReportTo] = useState('');
   const [reportPaymentFilter, setReportPaymentFilter] = useState<'Semua' | PaymentMethod>('Semua');
@@ -552,7 +573,7 @@ function App() {
     }
   }, [user]);
   useEffect(() => {
-    if (user?.role !== 'admin' || page !== 'accounts') return;
+    if (user?.role !== 'owner' || page !== 'accounts') return;
     let active = true;
     setAccountsBusy(true);
     setAccountsError('');
@@ -699,6 +720,11 @@ function App() {
     return () => window.clearInterval(timerId);
   }, [orders]);
   useEffect(() => localStorage.setItem('umi-theme', JSON.stringify(theme)), [theme]);
+  useEffect(() => {
+    if (page === 'checkout' && user?.role === 'customer' && !deliveryAddress) {
+      setDeliveryAddress(user.address || '');
+    }
+  }, [page, user, deliveryAddress]);
   useEffect(() => {
     if (page === 'checkout' && service === 'Diantar manual') setDeliveryAddressOpen(true);
   }, [page, deliveryAddress, service]);
@@ -849,7 +875,7 @@ function App() {
           email: data.get('email'),
           phone: data.get('phone'),
           password: data.get('password'),
-          role: data.get('role'),
+          role: 'admin',
         }),
       });
       const result = await readAuthResponse(response);
@@ -1580,15 +1606,12 @@ function App() {
             { id: 'admin', label: 'Dashboard', icon: SlidersHorizontal },
             { id: 'admin-products', label: 'Produk', icon: Package },
             { id: 'admin-orders', label: 'Pesanan', icon: ClipboardList },
-            { id: 'owner-reports', label: 'Laporan', icon: Download },
-            { id: 'accounts', label: 'Pengguna', icon: UsersRound },
-            { id: 'profile', label: 'Profil', icon: UserRound },
           ]
         : user?.role === 'owner'
           ? [
               { id: 'owner', label: 'Dashboard', icon: TrendingUp },
               { id: 'owner-reports', label: 'Laporan', icon: Download },
-              { id: 'profile', label: 'Profil', icon: UserRound },
+                { id: 'accounts', label: 'Kelola Admin', icon: UsersRound },
             ]
           : [
               { id: 'shop', label: 'Belanja', icon: Store },
@@ -1975,7 +1998,7 @@ function App() {
                 )}
                 <button
                   type="button"
-                  className="checkout-button product-detail-add"
+                  className="detail-action-row"
                   onClick={addSelectedToCart}
                   disabled={
                     !currentSelectedProduct.isActive ||
@@ -1983,12 +2006,19 @@ function App() {
                     selectedQuantity > selectedRemainingStock
                   }
                 >
-                  {currentSelectedProduct.isActive
-                    ? selectedRemainingStock < 1
-                      ? 'Stok habis'
-                      : `Tambah ${selectedQuantity} barang ke keranjang`
-                    : 'Produk tidak aktif'}
-                  <ShoppingCart size={17} />
+                  <span className="detail-cart-button">
+                    <ShoppingCart size={17} /> Keranjang
+                  </span>
+                  <span
+                    className="detail-buy-button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      addSelectedToCart();
+                      setCheckoutOpen(true);
+                    }}
+                  >
+                    Beli Sekarang
+                  </span>
                 </button>
               </div>
             </div>
@@ -2146,6 +2176,16 @@ function App() {
                       className="product-card"
                       key={product.id}
                       style={{ animationDelay: `${index * 55}ms` }}
+                      onClick={(event) => {
+                        if ((event.target as HTMLElement).closest('button')) return;
+                        openQuantityPicker(product);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.target === event.currentTarget &&
+                          (event.key === 'Enter' || event.key === ' ')) openQuantityPicker(product);
+                      }}
+                      role="button"
+                      tabIndex={0}
                     >
                       <div className="product-image-wrap">
                         <button
@@ -2362,6 +2402,21 @@ function App() {
                             <Plus size={13} />
                           </button>
                         </div>
+                        <button
+                          type="button"
+                          className="cart-remove-button"
+                          onClick={() => {
+                            setCart((current) => {
+                              const next = { ...current };
+                              delete next[item.id];
+                              return next;
+                            });
+                            flash(`${item.name} dihapus dari keranjang.`);
+                          }}
+                          aria-label={`Hapus ${item.name} dari keranjang`}
+                        >
+                          <X size={16} />
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -2848,15 +2903,14 @@ function App() {
           </section>
         )}
 
-        {/* --- Halaman Kelola Pengguna & Audit Log (Admin) --- */}
-        {user?.role === 'admin' && page === 'accounts' && (
+        {user?.role === 'owner' && page === 'accounts' && (
           <section className="page-section admin-page">
             <div className="page-heading">
               <div>
                 <p className="eyebrow">ADMINISTRASI</p>
                 <h1>Pengelolaan akun</h1>
                 <p className="page-subtitle">
-                  Buat akun Admin atau Owner, atur status, dan reset password pengguna.
+                  Kelola akun admin; pelanggan tidak dapat dikelola atau direset passwordnya dari halaman ini.
                 </p>
               </div>
               <span className="heading-icon orange">
@@ -2867,7 +2921,7 @@ function App() {
               <div className="block-heading">
                 <div>
                   <p className="eyebrow">AKUN INTERNAL</p>
-                  <h2>Tambah Admin atau Owner</h2>
+                  <h2>Tambah Akun Admin</h2>
                 </div>
               </div>
               <form className="auth-form" onSubmit={createStaffAccount}>
@@ -2900,9 +2954,8 @@ function App() {
                 <div className="form-row">
                   <label className="form-label">
                     Peran
-                    <select name="role" defaultValue="admin">
+                    <select name="role" defaultValue="admin" disabled>
                       <option value="admin">Admin</option>
-                      <option value="owner">Owner</option>
                     </select>
                   </label>
                   <label className="form-label">
@@ -2935,7 +2988,7 @@ function App() {
                 <div>
                   <p className="eyebrow">PENGGUNA TERDAFTAR</p>
                   <h2>
-                    Daftar akun <span>{managedUsers.length}</span>
+                    Daftar akun <span>{managedUsers.filter((account) => account.role === 'admin').length}</span>
                   </h2>
                 </div>
               </div>
@@ -2956,7 +3009,7 @@ function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {managedUsers.map((account) => (
+                    {managedUsers.filter((account) => account.role === 'admin').map((account) => (
                       <tr key={account.id}>
                         <td>
                           <div>
@@ -3004,7 +3057,7 @@ function App() {
                   </tbody>
                 </table>
               </div>
-              {!accountsBusy && managedUsers.length === 0 && (
+              {!accountsBusy && managedUsers.filter((account) => account.role === 'admin').length === 0 && (
                 <div className="table-empty">Belum ada akun.</div>
               )}
             </div>
@@ -3066,7 +3119,7 @@ function App() {
                 <p className="eyebrow">RUANG KERJA TOKO</p>
                 <h1>
                   {page === 'admin'
-                    ? 'Dashboard admin'
+                    ? `Halo, Admin ${user?.displayName?.replace(/[_-].*$/, '') || 'Admin'}!`
                     : page === 'admin-products'
                       ? 'Kelola produk'
                       : 'Kelola pesanan'}
@@ -3085,14 +3138,14 @@ function App() {
             </div>
             {page === 'admin' && (
               <div className="admin-stats">
-                <div>
+                <button type="button" onClick={() => setPage('admin-products')}>
                   <span>PRODUK AKTIF</span>
                   <strong>{products.filter((product) => product.isActive).length}</strong>
                   <small>
                     <Package size={13} /> Tersedia di katalog
                   </small>
-                </div>
-                <div>
+                </button>
+                <button type="button" onClick={() => setPage('admin-orders')}>
                   <span>PESANAN BARU</span>
                   <strong>
                     {orders.filter((order) => order.status.startsWith('Menunggu')).length}
@@ -3100,23 +3153,24 @@ function App() {
                   <small>
                     <Clock3 size={13} /> Perlu ditinjau
                   </small>
-                </div>
-                <div>
-                  <span>STOK MENIPIS / HABIS</span>
+                </button>
+                <button type="button" onClick={() => setLowStockOpen(true)}>
+                  <span>STOK MENIPIS</span>
                   <strong>{products.filter((product) => product.stock < 5).length}</strong>
                   <small>
                     <ArrowDownRight size={13} /> Di bawah 5 unit
                   </small>
-                </div>
-                <div>
-                  <span>MENUNGGU VERIFIKASI</span>
-                  <strong>
-                    {orders.filter((order) => order.status === 'Menunggu konfirmasi').length}
-                  </strong>
-                  <small>
-                    <ShieldCheck size={13} /> Menunggu tindakan admin
-                  </small>
-                </div>
+                </button>
+                <button type="button" onClick={() => setPage('admin-orders')}>
+                  <span>PESANAN SIAP DIANTAR</span>
+                  <strong>{orders.filter((order) => order.status === 'Siap diambil').length}</strong>
+                  <small><Truck size={13} /> Siap diproses</small>
+                </button>
+                <button type="button" onClick={() => setPage('admin-orders')}>
+                  <span>PESANAN SELESAI</span>
+                  <strong>{orders.filter((order) => order.status === 'Selesai').length}</strong>
+                  <small><Check size={13} /> Pesanan selesai</small>
+                </button>
               </div>
             )}
             {page === 'admin' && (
@@ -3674,6 +3728,12 @@ function App() {
                 </small>
                 <span className="metric-accent blue" />
               </div>
+              <div className="metric-card">
+                <span className="metric-label">PRODUK STOK MENIPIS</span>
+                <strong>{products.filter((product) => product.stock < 6).length}</strong>
+                <small><ArrowDownRight size={13} /> Perlu segera direstok</small>
+                <span className="metric-accent peach" />
+              </div>
             </div>
             <div className="owner-grid">
               <section className="owner-panel sales-panel">
@@ -3717,6 +3777,18 @@ function App() {
                       </div>
                     );
                   })}
+                </div>
+                <div className="low-stock-summary">
+                  <p className="eyebrow">PRODUK STOK MENIPIS</p>
+                  {products.filter((product) => product.stock < 6).slice(0, 5).map((product) => (
+                    <div className="status-line" key={product.id}>
+                      <span>{product.name}</span>
+                      <strong>{product.stock} {product.unit}</strong>
+                    </div>
+                  ))}
+                  {products.filter((product) => product.stock < 6).length === 0 && (
+                    <small>Tidak ada produk stok menipis.</small>
+                  )}
                 </div>
               </section>
             </div>
@@ -3933,9 +4005,37 @@ function App() {
         </footer>
       )}
 
-      {/* ====================================================================
-          5. Modal Dialog (Produk, Stok, Alamat, Pembatalan, Penolakan QRIS)
-         ==================================================================== */}
+      {lowStockOpen && (
+        <div
+          className="overlay modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setLowStockOpen(false);
+          }}
+        >
+          <section className="modal address-modal" role="dialog" aria-modal="true">
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">PERINGATAN INVENTARIS</p>
+                <h2>Produk stok menipis</h2>
+              </div>
+              <button className="icon-button" onClick={() => setLowStockOpen(false)} aria-label="Tutup">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead><tr><th>Produk</th><th>Sisa stok</th></tr></thead>
+                <tbody>
+                  {products.filter((product) => product.stock < 6).map((product) => (
+                    <tr key={product.id}><td>{product.name}</td><td>{product.stock} {product.unit}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
       {addProductOpen && (
         <div
           className="overlay modal-overlay"
