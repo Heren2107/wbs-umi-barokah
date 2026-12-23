@@ -37,7 +37,8 @@ body {
 }
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 button,
@@ -2688,9 +2689,6 @@ p {
     top: 3px;
     right: 16px;
   }
-  .top-actions {
-    gap: 10px;
-  }
   .auth-logout {
     padding: 8px 9px;
   }
@@ -2701,25 +2699,14 @@ p {
     display: none;
   }
   .cart-button {
-    width: 37px;
-    height: 37px;
     padding: 0;
     position: relative;
     justify-content: center;
   }
   .cart-button b {
-    width: 16px;
-    height: 16px;
     position: absolute;
     top: -5px;
     right: -5px;
-    font-size: 8px;
-  }
-  .site-footer {
-    padding-bottom: 75px;
-  }
-  .toast {
-    bottom: 70px;
   }
 }
 @media (max-width: 720px) {
@@ -2728,7 +2715,6 @@ p {
   }
   .topbar {
     height: 65px;
-    padding: 0 15px;
     justify-content: space-between;
   }
   .brand-mark {
@@ -2743,7 +2729,6 @@ p {
   }
   .main-content {
     min-height: calc(100vh - 130px);
-    padding: 25px 15px 40px;
   }
   .welcome-row {
     align-items: flex-start;
@@ -2755,13 +2740,9 @@ p {
   }
   .welcome-subtitle,
   .page-subtitle {
-    max-width: 290px;
-    font-size: 11px;
     line-height: 1.55;
   }
   .map-chip {
-    width: 35px;
-    height: 35px;
     padding: 0;
     flex-shrink: 0;
     justify-content: center;
@@ -2770,29 +2751,14 @@ p {
   .map-chip svg:last-child {
     display: none;
   }
-  .hero-banner {
-    min-height: 350px;
-    grid-template-columns: 1fr 35px;
-    grid-template-rows: 1fr 110px;
-  }
-  .hero-copy {
-    padding: 23px 20px 11px;
-  }
   .hero-copy h2 {
     margin: 13px 0 7px;
     font-size: 27px;
   }
   .hero-copy p {
     max-width: 300px;
-    font-size: 10px;
-  }
-  .hero-cta {
-    height: 34px;
-    margin-top: 12px;
-    font-size: 10px;
   }
   .hero-photo {
-    margin: 0 0 12px 12px;
     grid-column: 1 / 2;
     grid-row: 2;
     border-radius: 4px;
@@ -2801,10 +2767,6 @@ p {
     left: 9px;
     bottom: 8px;
     padding: 6px 8px;
-    font-size: 8px;
-  }
-  .hero-photo-tag b {
-    font-size: 9px;
   }
   .catalog-section {
     padding-top: 29px;
@@ -2821,10 +2783,6 @@ p {
   .category-list {
     margin: 0 -2px;
   }
-  .category-pill {
-    padding: 7px 10px;
-    font-size: 10px;
-  }
   .catalog-tools {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -2836,7 +2794,6 @@ p {
     display: none;
   }
   .sort-field select {
-    max-width: 90px;
     font-size: 9px;
   }
   .product-grid {
@@ -2850,36 +2807,8 @@ p {
   .product-info {
     padding: 10px;
   }
-  .product-info h3 {
-    font-size: 11px;
-  }
-  .product-footer {
-    margin-top: 10px;
-  }
-  .product-description {
-    font-size: 9px;
-  }
-  .product-detail-button {
-    font-size: 8px;
-  }
   .catalog-pagination {
     gap: 7px;
-    font-size: 9px;
-  }
-  .catalog-page-button {
-    min-height: 32px;
-    padding: 0 7px;
-    font-size: 9px;
-  }
-  .product-footer strong {
-    font-size: 12px;
-  }
-  .product-footer small {
-    font-size: 8px;
-  }
-  .add-button {
-    width: 31px;
-    height: 31px;
   }
   .service-strip {
     margin-top: 20px;
@@ -2905,7 +2834,6 @@ p {
     height: 40px;
   }
   .tracking-search {
-    height: 47px;
     gap: 8px;
     padding-left: 11px;
   }
@@ -2913,9 +2841,6 @@ p {
     font-size: 10px;
   }
   .tracking-search button {
-    min-height: 32px;
-    padding: 0 9px;
-    font-size: 9px;
     white-space: nowrap;
   }
   .empty-state.large {
@@ -2937,22 +2862,8 @@ p {
     flex-wrap: wrap;
   }
   .status-badge {
-    max-width: 145px;
     padding: 5px 6px;
-    font-size: 8px;
     white-space: normal;
-  }
-  .order-card-detail {
-    gap: 9px;
-  }
-  .order-card-detail > div:first-child small:last-child {
-    max-width: 215px;
-  }
-  .order-card-detail > div:first-child .order-address {
-    max-width: 205px;
-  }
-  .order-card-total strong {
-    font-size: 10px;
   }
   .admin-stats {
     margin-bottom: 22px;
@@ -2969,30 +2880,11 @@ p {
   .admin-stats > div:nth-child(n + 3) {
     border-bottom: 0;
   }
-  .admin-stats span {
-    font-size: 7px;
-    letter-spacing: 0.5px;
-  }
   .admin-stats strong {
     font-size: 21px;
   }
-  .admin-stats small {
-    font-size: 8px;
-  }
-  .block-heading h2 {
-    font-size: 15px;
-  }
   .primary-button {
-    min-height: 33px;
-    padding: 0 9px;
-    font-size: 9px;
     white-space: nowrap;
-  }
-  .data-table {
-    min-width: 620px;
-  }
-  .quiet-button {
-    font-size: 9px;
   }
   .owner-stats {
     gap: 8px;
@@ -3002,16 +2894,12 @@ p {
     padding: 12px 10px;
   }
   .metric-label {
-    font-size: 7px;
     letter-spacing: 0.2px;
   }
   .metric-card > strong,
   .metric-card.dark > strong {
     margin-top: 10px;
     font-size: 18px;
-  }
-  .metric-card > small {
-    font-size: 8px;
   }
   .metric-accent {
     right: 6px;
@@ -3024,28 +2912,13 @@ p {
   .owner-panel {
     padding: 13px;
   }
-  .panel-title h2 {
-    font-size: 13px;
-  }
-  .period-chip {
-    font-size: 7px;
-  }
   .chart-wrap {
     height: 155px;
-  }
-  .chart-y-labels {
-    width: 59px;
-    font-size: 7px;
-  }
-  .chart-bar-space {
-    padding-right: 7px;
-    padding-left: 7px;
   }
   .site-footer {
     min-height: 96px;
     padding: 16px 15px 69px;
     flex-wrap: wrap;
-    font-size: 8px;
   }
   .site-footer span:nth-child(2) {
     display: none;
@@ -3060,9 +2933,6 @@ p {
   .cart-line > img {
     width: 52px;
     height: 52px;
-  }
-  .cart-line-info strong {
-    font-size: 10px;
   }
   .quantity-control {
     gap: 5px;
@@ -3084,7 +2954,6 @@ p {
   }
   .toast {
     right: 12px;
-    bottom: 67px;
     left: 12px;
     width: max-content;
     margin: auto;
@@ -3410,7 +3279,7 @@ p {
 }
 .view-order-details {
   width: fit-content;
-  margin-top: 11px;
+  margin-top: 12px;
 }
 .back-to-history {
   margin: 0 0 13px;
@@ -3541,20 +3410,18 @@ p {
   }
 }
 
-@media (max-width: 720px) {
+/* Navigasi bawah menggantikan menu atas; z-index-nya di bawah .overlay (40) agar tidak menutupi modal. */
+@media (max-width: 768px) {
   .main-nav {
     display: none;
-  }
-  .main-content {
-    padding-bottom: calc(82px + env(safe-area-inset-bottom));
   }
   .mobile-bottom-nav {
     position: fixed;
     right: 0;
     bottom: 0;
     left: 0;
-    z-index: 40;
-    min-height: 60px;
+    z-index: 30;
+    height: calc(62px + env(safe-area-inset-bottom));
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
     display: flex;
     align-items: stretch;
@@ -4741,4 +4608,794 @@ p {
   border-color: #405044;
   background: #141e17;
   color: #e4ece2;
+}
+
+@media (min-width: 769px) {
+  .order-card > .order-action + .order-action {
+    margin-left: 8px;
+  }
+}
+.top-products-panel .top-products-list {
+  margin-top: 14px;
+}
+.product-footer > .card-stepper-control {
+  display: inline-flex;
+  gap: 6px;
+}
+
+/* === Tampilan HP & tablet kecil: ukuran baca, area sentuh, dan susunan ulang === */
+@media screen and (max-width: 768px) {
+  /* Input minimal 16px: di bawah itu Safari iOS otomatis memperbesar halaman saat diketuk. */
+  .app-shell :is(input, select, textarea) {
+    font-size: 16px;
+  }
+  .app-shell ::placeholder {
+    font-size: 14px;
+  }
+
+  /* Header, halaman, & footer */
+  .topbar {
+    padding: 0 max(15px, env(safe-area-inset-right)) 0 max(15px, env(safe-area-inset-left));
+  }
+  .brand {
+    min-height: 44px;
+  }
+  .top-actions {
+    gap: 8px;
+  }
+  .top-actions .theme-toggle,
+  .cart-button {
+    width: 44px;
+    height: 44px;
+  }
+  .cart-button b {
+    width: 18px;
+    height: 18px;
+    font-size: 10px;
+  }
+  .auth-login,
+  .auth-logout {
+    min-height: 44px;
+  }
+  .main-content {
+    padding: 25px max(15px, env(safe-area-inset-right)) 32px max(15px, env(safe-area-inset-left));
+  }
+  .site-footer {
+    padding-bottom: 16px;
+    font-size: 12px;
+  }
+  .site-footer a {
+    min-height: 44px;
+  }
+  .app-shell:has(.mobile-bottom-nav) .site-footer {
+    padding-bottom: calc(78px + env(safe-area-inset-bottom));
+  }
+  .mobile-bottom-nav .mobile-nav-item {
+    padding: 4px 0;
+    flex: 1 1 auto;
+    font-size: clamp(9.5px, 3vw, 12px);
+    white-space: nowrap;
+  }
+  .mobile-nav-item svg {
+    flex-shrink: 0;
+  }
+  .mobile-bottom-nav .mobile-nav-dot {
+    right: calc(50% - 17px);
+  }
+  .toast {
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    font-size: 13px;
+  }
+
+  /* Judul, tombol, & formulir */
+  .eyebrow {
+    font-size: 10.5px;
+    letter-spacing: 1px;
+  }
+  .page-heading {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .page-heading > div:first-child {
+    min-width: 0;
+    flex: 1;
+  }
+  .welcome-subtitle,
+  .page-subtitle {
+    max-width: none;
+    font-size: 13px;
+  }
+  .block-heading h2,
+  .panel-title h2 {
+    font-size: 16px;
+  }
+  .block-heading h2 span {
+    font-size: 13px;
+  }
+  .primary-button {
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+  .quiet-button {
+    min-height: 44px;
+    flex-shrink: 0;
+    font-size: 13px;
+  }
+  .text-action {
+    min-height: 44px;
+    font-size: 13px;
+  }
+  .checkout-button {
+    min-height: 48px;
+    font-size: 14px;
+  }
+  .icon-button {
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+  }
+  .map-chip {
+    width: 44px;
+    height: 44px;
+  }
+  .form-label,
+  .choice-field legend {
+    font-size: 13px;
+  }
+  .form-label input,
+  .form-label select {
+    min-height: 44px;
+  }
+  .form-label :is(input, select, textarea) {
+    font-weight: 500;
+  }
+  .form-label input[type='file'] {
+    padding: 9px 10px;
+    font-size: 13px;
+  }
+  .optional,
+  .auth-error,
+  .upload-error {
+    font-size: 12px;
+  }
+  .password-input-wrap > input {
+    padding-right: 52px;
+  }
+  .password-toggle {
+    right: 2px;
+    width: 42px;
+    height: 42px;
+  }
+  .empty-state p,
+  .table-empty {
+    font-size: 13px;
+  }
+
+  /* Beranda & katalog */
+  .hero-banner {
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 130px;
+  }
+  .hero-copy {
+    padding: 23px 20px 20px;
+  }
+  .hero-copy p {
+    font-size: 13px;
+  }
+  .hero-kicker {
+    font-size: 10.5px;
+  }
+  .hero-badges-row {
+    margin-top: 16px;
+    gap: 8px;
+  }
+  .hero-cta {
+    height: 44px;
+    margin-top: 16px;
+    font-size: 13px;
+  }
+  .hero-photo {
+    margin: 0 12px 12px;
+  }
+  .hero-photo-tag {
+    font-size: 11px;
+  }
+  .hero-photo-tag b {
+    font-size: 12px;
+  }
+  .catalog-count {
+    flex-shrink: 0;
+    font-size: 12px;
+  }
+  .category-pill {
+    min-height: 40px;
+    padding: 0 13px;
+    font-size: 13px;
+  }
+  .stock-filter {
+    min-height: 40px;
+    font-size: 13px;
+  }
+  .stock-filter input {
+    width: 18px;
+    height: 18px;
+  }
+  .search-field,
+  .sort-field {
+    height: 44px;
+  }
+  .search-field input {
+    height: 100%;
+  }
+  .sort-field select {
+    max-width: none;
+    height: 100%;
+    flex: 1;
+  }
+  .product-card {
+    display: flex;
+    flex-direction: column;
+  }
+  .product-image-wrap {
+    flex-shrink: 0;
+  }
+  .favorite-button {
+    width: 40px;
+    height: 40px;
+    top: 6px;
+    right: 6px;
+  }
+  .stock-tag,
+  .product-category {
+    font-size: 11px;
+  }
+  .product-info {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .product-info h3 {
+    overflow-wrap: anywhere;
+    font-size: 13.5px;
+    line-height: 1.35;
+    white-space: normal;
+  }
+  .product-description {
+    flex-shrink: 0;
+    font-size: 12px;
+  }
+  .product-detail-button {
+    min-height: 40px;
+    margin-top: 0;
+    font-size: 11.5px;
+  }
+  .product-footer {
+    margin-top: auto;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .product-footer strong {
+    font-size: 14px;
+  }
+  .product-footer small {
+    font-size: 11px;
+  }
+  .add-button {
+    width: 40px;
+    height: 40px;
+  }
+  .card-stepper-control {
+    flex: 1;
+    justify-content: space-between;
+  }
+  .card-stepper-control button {
+    width: 38px;
+    height: 38px;
+  }
+  .catalog-pagination {
+    font-size: 12px;
+  }
+  .catalog-page-button {
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+  .service-strip strong {
+    font-size: 13px;
+  }
+  .service-strip small {
+    font-size: 12px;
+  }
+  .product-detail-back {
+    min-height: 44px;
+    margin-bottom: 8px;
+    font-size: 13px;
+  }
+  .quantity-picker-label {
+    font-size: 13px;
+  }
+  .quantity-picker .icon-button {
+    width: 46px;
+    height: 46px;
+  }
+
+  /* Keranjang & checkout */
+  .cart-line-info strong {
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    white-space: normal;
+  }
+  .cart-line-info small,
+  .cart-page-summary > small,
+  .meter-text,
+  .checkout-note {
+    font-size: 12px;
+  }
+  .cart-line-info b,
+  .cart-page-summary > div,
+  .checkout-total {
+    font-size: 13px;
+  }
+  .quantity-control button {
+    width: 38px;
+    height: 38px;
+  }
+  .quantity-control span {
+    min-width: 18px;
+    font-size: 13px;
+  }
+  .choice-card strong,
+  .payment-card strong {
+    font-size: 13px;
+  }
+  .choice-card small,
+  .payment-card small {
+    font-size: 12px;
+  }
+  .qris-recommend-badge {
+    font-size: 10px;
+  }
+
+  /* Kartu pesanan */
+  .tracking-search {
+    height: auto;
+    padding: 5px 6px 5px 12px;
+  }
+  .tracking-search input {
+    height: 44px;
+    text-overflow: ellipsis;
+  }
+  .tracking-search button {
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+  .order-number {
+    font-size: 14px;
+  }
+  .order-card small {
+    font-size: 12px;
+  }
+  .status-badge {
+    max-width: 175px;
+    font-size: 11px;
+  }
+  .order-status-stepper {
+    padding: 12px 10px;
+  }
+  .stepper-step {
+    font-size: clamp(9.5px, 3vw, 11px);
+    white-space: nowrap;
+  }
+  .stepper-line {
+    margin: -14px 4px 0;
+  }
+  .order-card-detail {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .order-card-detail > div:first-child strong {
+    font-size: 13px;
+  }
+  .order-card-detail > div:first-child small:last-child,
+  .order-card-detail > div:first-child .order-address {
+    max-width: none;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    line-height: 1.5;
+  }
+  .order-card-total {
+    padding-top: 10px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    border-top: 1px dashed var(--line);
+  }
+  .order-card-total strong {
+    flex-shrink: 0;
+    font-size: 15px;
+  }
+  .app-shell[data-theme='dark'] .order-card-total {
+    border-color: #344238;
+  }
+  .order-timeline-details {
+    padding: 0 12px;
+  }
+  .order-timeline-details summary {
+    padding: 13px 0;
+  }
+  .order-timeline-list {
+    margin: 0 0 12px;
+  }
+  .order-timeline-list li {
+    justify-content: flex-start;
+  }
+  .order-timeline-list li small {
+    flex-basis: 100%;
+  }
+  .order-action,
+  .receipt-print-button {
+    min-height: 44px;
+    padding: 0 12px;
+    justify-content: center;
+    font-size: 12.5px;
+  }
+  .order-card > .order-action {
+    width: 100%;
+    margin: 10px 0 0;
+  }
+  .admin-order-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .admin-order-actions .order-action {
+    width: 100%;
+  }
+  .admin-order-actions .order-action:first-child:nth-last-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .receipt-upload .order-action {
+    width: 100%;
+  }
+  .proof-photo {
+    width: 100%;
+    font-size: 12px;
+  }
+  .proof-photo span {
+    min-width: 0;
+    flex: 1;
+  }
+  .rejection-proof-preview {
+    width: fit-content;
+  }
+  .payment-rejection-notice,
+  .payment-rejection-notice small,
+  .order-receipt,
+  .receipt-meta span,
+  .receipt-meta strong {
+    font-size: 12px;
+  }
+  .receipt-total {
+    font-size: 13px;
+  }
+  .order-location-copy .eyebrow {
+    font-size: 10.5px;
+  }
+  .order-location-copy > span {
+    font-size: 12px;
+  }
+
+  /* Kartu QRIS: kode QR selalu utuh di layar sempit */
+  .order-qris-highlight {
+    padding: 10px;
+  }
+  .qris-card-header {
+    padding: 12px 14px;
+  }
+  .qris-code-frame {
+    padding: 12px 8px;
+  }
+  .qris-title,
+  .qris-subtitle {
+    letter-spacing: 0.2px;
+  }
+  .qris-subtitle {
+    font-size: 9px;
+  }
+  .order-pill {
+    white-space: nowrap;
+  }
+  .amount-label,
+  .amount-value-row {
+    flex-wrap: wrap;
+  }
+  .copy-amount-btn {
+    min-height: 40px;
+    font-size: 12px;
+  }
+  .channels-title,
+  .channel-pill,
+  .amount-tip,
+  .qris-legal-text,
+  .proof-upload-hint {
+    font-size: 11px;
+  }
+  .order-qris-status-banner p,
+  .proof-header p,
+  .guide-tab,
+  .guide-steps-list ol {
+    font-size: 12px;
+  }
+  .qris-legal-text svg,
+  .guide-tab svg,
+  .guide-toggle-btn svg {
+    flex-shrink: 0;
+  }
+  .manual-confirm-btn,
+  .guide-toggle-btn,
+  .guide-tab {
+    min-height: 44px;
+  }
+  .qris-modal-box {
+    width: 100%;
+    max-height: calc(100dvh - 20px);
+    padding: 19px 16px;
+  }
+
+  /* Admin & owner */
+  .admin-stats span {
+    font-size: 10.5px;
+    letter-spacing: 0.3px;
+  }
+  .admin-stats small {
+    font-size: 11px;
+  }
+  .metric-decoration {
+    display: none;
+  }
+  .metric-label {
+    font-size: 10.5px;
+  }
+  .metric-card > small {
+    padding-right: 6px;
+    font-size: 11px;
+  }
+  .period-chip {
+    font-size: 11px;
+  }
+  .chart-y-labels {
+    width: 72px;
+    font-size: 10px;
+  }
+  .chart-column small {
+    font-size: 11px;
+  }
+  .chart-bar-space {
+    padding-right: 3px;
+    padding-left: 3px;
+  }
+  .status-line,
+  .status-line strong {
+    min-height: 38px;
+    font-size: 13px;
+  }
+  .status-line strong {
+    min-height: 0;
+  }
+  .top-product-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 10px;
+    font-size: 13.5px;
+  }
+  .owner-panel .order-list.compact .order-card {
+    padding: 12px;
+  }
+  .sales-report-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .sales-report-summary > div {
+    padding: 12px;
+  }
+  .sales-report-summary span {
+    font-size: 12px;
+  }
+  .sales-report-summary strong {
+    overflow-wrap: anywhere;
+    font-size: 16px;
+  }
+  .sales-report-controls .primary-button,
+  .sales-report-controls .quiet-button {
+    min-height: 44px;
+    justify-content: center;
+  }
+  .admin-category-filter {
+    width: 100%;
+    font-size: 13px;
+  }
+  .admin-category-filter select {
+    min-width: 0;
+    min-height: 40px;
+    flex: 1;
+  }
+  .category-manage-chip .quiet-button {
+    width: 44px;
+    justify-content: center;
+  }
+
+  /* Tabel disusun ulang jadi daftar: kolom menjadi pasangan label (data-label) dan nilai. */
+  .data-table,
+  .inventory-table {
+    min-width: 0;
+    display: block;
+    white-space: normal;
+  }
+  .data-table thead {
+    display: none;
+  }
+  .data-table tbody {
+    display: block;
+  }
+  .data-table tr {
+    padding: 14px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .app-shell[data-theme='dark'] .data-table tr {
+    border-color: #344238;
+  }
+  .data-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .data-table td {
+    height: auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+  }
+  .sales-report-table td:nth-child(5) {
+    min-width: 0;
+  }
+  .data-table td:not([data-label]) {
+    grid-column: 1 / -1;
+  }
+  .data-table td[data-label]::before {
+    content: attr(data-label);
+    margin-bottom: 4px;
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .app-shell[data-theme='dark'] .data-table td[data-label]::before {
+    color: #a1ada2;
+  }
+  .data-table td[data-label] strong {
+    display: inline;
+  }
+  .table-product img {
+    width: 48px;
+    height: 48px;
+  }
+  .table-product strong,
+  .data-table td strong {
+    font-size: 13.5px;
+  }
+  .table-product small,
+  .data-table td small {
+    font-size: 12px;
+  }
+  .data-table td .stock-status-pill {
+    margin-top: 0;
+    display: inline-block;
+    font-size: 11px;
+  }
+  .table-category {
+    display: inline-block;
+    font-size: 11px;
+  }
+  .product-admin-actions,
+  .account-actions {
+    min-width: 0;
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: 8px;
+  }
+  .product-admin-actions .quiet-button,
+  .account-actions .quiet-button,
+  .sales-report-controls .quiet-button {
+    padding: 4px 2px;
+    justify-content: center;
+    border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+    border-radius: 5px;
+    font-size: 12px;
+    text-align: center;
+    white-space: normal;
+  }
+
+  /* Registrasi & login */
+  .register-form-panel .form-label,
+  .register-switch {
+    font-size: 13px;
+  }
+  .app-shell.register-shell .register-form-panel .form-label input {
+    height: 44px;
+    min-height: 44px;
+    padding: 0 16px;
+    font-size: 16px;
+  }
+  .register-form-panel .register-submit {
+    height: 46px;
+    min-height: 46px;
+    font-size: 14px;
+  }
+  .app-shell.register-shell .auth-error {
+    font-size: 12px;
+  }
+}
+
+@media screen and (max-width: 480px) {
+  .catalog-tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .payment-options,
+  .profile-page .form-row,
+  .admin-page .form-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .profile-page .form-row,
+  .admin-page .form-row {
+    gap: 16px;
+  }
+  .payment-card {
+    min-height: 72px;
+  }
+  .payment-card.qris-card-select {
+    padding-top: 11px;
+  }
+  .tracking-search {
+    padding: 4px 6px 6px 12px;
+    flex-wrap: wrap;
+  }
+  .tracking-search input {
+    flex: 1 1 calc(100% - 40px);
+  }
+  .tracking-search button {
+    margin-left: -6px;
+    flex: 1 0 100%;
+  }
+}
+
+/* Header & kartu QRIS tetap muat sampai lebar 320px */
+@media screen and (max-width: 400px) {
+  .topbar .brand-copy small {
+    display: none;
+  }
+}
+@media screen and (max-width: 345px) {
+  .payment-card.qris-card-select {
+    padding-top: 28px;
+  }
+  .qris-brand-row,
+  .qris-logo-group {
+    gap: 8px;
+  }
+  .qris-badge-text {
+    font-size: 23px;
+  }
+  .qris-center-badge {
+    width: 32px;
+    height: 32px;
+  }
+  .topbar .brand-mark {
+    display: none;
+  }
 }

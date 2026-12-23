@@ -340,7 +340,7 @@
 }
 .qris-code-wrapper {
   position: relative;
-  display: inline-block;
+  max-width: 100%;
   padding: 10px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
@@ -350,7 +350,9 @@
 .qris-image-matrix {
   display: block;
   width: 250px;
-  height: 250px;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 1;
   object-fit: contain;
   border-radius: 4px;
 }
@@ -935,6 +937,7 @@
    ========================================================== */
 .payment-card.qris-card-select {
   border-width: 1.5px;
+  padding-top: 28px;
   position: relative;
   overflow: hidden;
 }
@@ -1057,15 +1060,6 @@
 }
 
 @media (max-width: 768px) {
-  .mobile-bottom-nav {
-    display: flex;
-  }
-  .main-content {
-    padding-bottom: 84px !important;
-  }
-  .main-nav {
-    display: none !important;
-  }
   .qris-action-toolbar {
     grid-template-columns: 1fr;
   }

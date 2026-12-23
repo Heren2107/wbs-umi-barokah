@@ -2966,8 +2966,10 @@ function App() {
                             </small>
                           </div>
                         </td>
-                        <td>{account.role === 'customer' ? 'Pelanggan' : account.role}</td>
-                        <td>
+                        <td data-label="Peran">
+                          {account.role === 'customer' ? 'Pelanggan' : account.role}
+                        </td>
+                        <td data-label="Status">
                           <span
                             className={`status-badge ${account.isActive ? 'done' : 'cancelled'}`}
                           >
@@ -3028,7 +3030,7 @@ function App() {
                   <tbody>
                     {auditLogs.slice(0, 25).map((log) => (
                       <tr key={log.id}>
-                        <td>
+                        <td data-label="Waktu">
                           {log.createdAt
                             ? new Date(log.createdAt).toLocaleString('id-ID', {
                                 dateStyle: 'short',
@@ -3036,11 +3038,11 @@ function App() {
                               })
                             : '-'}
                         </td>
-                        <td>{log.userName}</td>
-                        <td>
+                        <td data-label="Pengguna">{log.userName}</td>
+                        <td data-label="Aktivitas">
                           <span className="table-category">{log.action}</span>
                         </td>
-                        <td>
+                        <td data-label="Entitas">
                           {log.entityType || '-'}
                           {log.entityId ? ` #${log.entityId}` : ''}
                         </td>
@@ -3227,11 +3229,11 @@ function App() {
                                 </span>
                               </div>
                             </td>
-                            <td>
+                            <td data-label="Kategori">
                               <span className="table-category">{product.category}</span>
                             </td>
-                            <td>{money(product.price)}</td>
-                            <td>
+                            <td data-label="Harga">{money(product.price)}</td>
+                            <td data-label="Stok">
                               <span
                                 className={`stock-number ${product.stock < 5 ? 'warning' : ''}`}
                               >
@@ -3243,7 +3245,7 @@ function App() {
                                 <small className="stock-status-pill low">Menipis</small>
                               ) : null}
                             </td>
-                            <td>
+                            <td data-label="Status">
                               <span
                                 className={`status-badge ${product.isActive ? 'done' : 'cancelled'}`}
                               >
@@ -3494,7 +3496,7 @@ function App() {
                       <tbody>
                         {stockHistories.slice(0, 20).map((history) => (
                           <tr key={history.id}>
-                            <td>
+                            <td data-label="Waktu">
                               {history.createdAt
                                 ? new Date(history.createdAt).toLocaleString('id-ID', {
                                     dateStyle: 'short',
@@ -3502,15 +3504,15 @@ function App() {
                                   })
                                 : '-'}
                             </td>
-                            <td>{history.productName}</td>
-                            <td>
+                            <td data-label="Produk">{history.productName}</td>
+                            <td data-label="Jenis">
                               <span className="table-category">{history.changeType}</span>
                             </td>
-                            <td>
+                            <td data-label="Perubahan">
                               {history.stockBefore} → <strong>{history.stockAfter}</strong>
                             </td>
-                            <td>{history.note}</td>
-                            <td>{history.userName}</td>
+                            <td data-label="Keterangan">{history.note}</td>
+                            <td data-label="Oleh">{history.userName}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -3892,18 +3894,18 @@ function App() {
                   <tbody>
                     {reportOrders.map((order) => (
                       <tr key={order.id}>
-                        <td>
+                        <td data-label="Tanggal">
                           {new Date(order.createdAt).toLocaleDateString('id-ID', {
                             dateStyle: 'medium',
                           })}
                         </td>
-                        <td>{order.id}</td>
-                        <td>{order.customer}</td>
-                        <td>{order.payment}</td>
-                        <td>
+                        <td data-label="No. pesanan">{order.id}</td>
+                        <td data-label="Pelanggan">{order.customer}</td>
+                        <td data-label="Pembayaran">{order.payment}</td>
+                        <td data-label="Produk">
                           {order.items.map((item) => `${item.name} ×${item.quantity}`).join(', ')}
                         </td>
-                        <td>{money(order.total)}</td>
+                        <td data-label="Total">{money(order.total)}</td>
                       </tr>
                     ))}
                     {reportOrders.length === 0 && (
