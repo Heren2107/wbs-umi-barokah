@@ -1,6 +1,6 @@
-# Umi Barokah Shop
+# Ummi Barokah Shop
 
-Aplikasi e-commerce berbasis web untuk **Umi Barokah Shop** dengan dukungan autentikasi berbasis peran (Pelanggan, Admin, Owner), katalog produk, keranjang, checkout, pembayaran QRIS/Tunai, pelacakan pesanan, pengelolaan stok, dashboard monitoring, dan laporan penjualan.
+Aplikasi e-commerce berbasis web untuk **Ummi Barokah Shop** dengan dukungan autentikasi berbasis peran (Pelanggan, Admin, Owner), katalog produk, keranjang, checkout, pembayaran QRIS/Tunai, pelacakan pesanan, pengelolaan stok, dashboard monitoring, dan laporan penjualan.
 
 ## Menjalankan aplikasi secara lokal
 

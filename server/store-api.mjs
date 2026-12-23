@@ -283,13 +283,16 @@ export function createStoreHandler({ database }) {
     const rows = await dbAll(database, 'SELECT key, value FROM store_settings');
     const settings = {
       adminPhone: '081234567890',
-      merchantName: 'UMI BAROKAH SHOP',
+      merchantName: 'UMMI BAROKAH SHOP',
       qrisImage: '',
     };
     for (const row of rows) {
       if (row.key === 'admin_phone') settings.adminPhone = row.value || settings.adminPhone;
       if (row.key === 'merchant_name') settings.merchantName = row.value || settings.merchantName;
       if (row.key === 'qris_image') settings.qrisImage = row.value || '';
+    }
+    if (settings.merchantName.toUpperCase() === 'UMI BAROKAH SHOP') {
+      settings.merchantName = 'UMMI BAROKAH SHOP';
     }
     return settings;
   }

@@ -1,6 +1,6 @@
 # 4.2 Kamus Data
 
-Dokumen ini menjelaskan entitas, atribut, tipe data, dan ketentuan penyimpanan yang digunakan pada **Umi Barokah Shop** sesuai implementasi aktual database (`server/db-schema.mjs`, `server/auth-sqlite.mjs`, dan `server/auth-neon.mjs`).
+Dokumen ini menjelaskan entitas, atribut, tipe data, dan ketentuan penyimpanan yang digunakan pada **Ummi Barokah Shop** sesuai implementasi aktual database (`server/db-schema.mjs`, `server/auth-sqlite.mjs`, dan `server/auth-neon.mjs`).
 
 ## Ruang Lingkup Penyimpanan
 

@@ -187,7 +187,7 @@ test('store API persists catalog, cart, orders, stock history, payments, and aud
     const settingsUpdate = await requestJson('/api/store/settings', {
       method: 'PUT',
       cookie: adminCookie,
-      body: { merchantName: 'UMI BAROKAH SHOP', adminPhone: '081122334455' },
+      body: { merchantName: 'UMMI BAROKAH SHOP', adminPhone: '081122334455' },
     });
     assert.equal(settingsUpdate.status, 200);
     assert.equal(settingsUpdate.json.settings.adminPhone, '081122334455');

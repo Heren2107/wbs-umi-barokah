@@ -101,5 +101,5 @@ const server = createServer(async (request, response) => {
 // ============================================================================
 
 server.listen(Number(process.env.PORT ?? 3000), '0.0.0.0', () => {
-  console.log(`Umi Barokah server berjalan di port ${process.env.PORT ?? 3000}`);
+  console.log(`Ummi Barokah server berjalan di port ${process.env.PORT ?? 3000}`);
 });

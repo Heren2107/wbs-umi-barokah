@@ -100,7 +100,7 @@ export const defaultProducts = [
 
 export const defaultStoreSettings = {
   admin_phone: '081234567890',
-  merchant_name: 'UMI BAROKAH SHOP',
+  merchant_name: 'UMMI BAROKAH SHOP',
   qris_image: '',
 };
 

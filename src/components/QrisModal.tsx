@@ -23,7 +23,7 @@ export function QrisModal({
   isOpen,
   onClose,
   customImage,
-  merchantName = 'UMI BAROKAH SHOP',
+  merchantName = 'UMMI BAROKAH SHOP',
   adminPhone = '081234567890',
   total,
   orderId,
@@ -42,7 +42,7 @@ export function QrisModal({
         <div className="modal-heading">
           <div>
             <p className="eyebrow">PEMBAYARAN NON-TUNAI RESMI</p>
-            <h2>QRIS Toko Umi Barokah</h2>
+            <h2>QRIS Toko Ummi Barokah</h2>
           </div>
           <button
             type="button"

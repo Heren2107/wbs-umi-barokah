@@ -1,4 +1,4 @@
-# Dokumentasi Struktur Proyek — Umi Barokah Shop
+# Dokumentasi Struktur Proyek — Ummi Barokah Shop
 
 Dokumen ini menjelaskan fungsi, jenis, dan peran dari **setiap folder dan file** di dalam repositori `wbs-umi-barokah` agar seluruh anggota tim (PM, UI/UX, Front-End, Back-End, dan QA) mudah memahami arsitektur aplikasi secara menyeluruh.
 

@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * src/App.tsx — Aplikasi Utama E-Commerce Umi Barokah Shop
+ * src/App.tsx — Aplikasi Utama E-Commerce Ummi Barokah Shop
  * ============================================================================
  * Struktur file:
  * 1. Tipe Data & Interface (Produk, Pesanan, Pengguna, Kategori, Log)
@@ -530,7 +530,7 @@ function App() {
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryAddressOpen, setDeliveryAddressOpen] = useState(false);
   const [adminPhone, setAdminPhone] = useState<string>('081234567890');
-  const [merchantName, setMerchantName] = useState<string>('UMI BAROKAH SHOP');
+  const [merchantName, setMerchantName] = useState<string>('UMMI BAROKAH SHOP');
   const [qrisModalOpen, setQrisModalOpen] = useState(false);
   const [payment, setPayment] = useState<PaymentMethod>('Tunai');
   const [qrisUploadError, setQrisUploadError] = useState('');
@@ -2076,13 +2076,13 @@ function App() {
           <button
             className="brand"
             onClick={() => goToPage(homePage)}
-            aria-label="Umi Barokah Shop, ke beranda"
+            aria-label="Ummi Barokah Shop, ke beranda"
           >
             <span className="brand-mark">
               <ShoppingBasket size={23} strokeWidth={2.2} />
             </span>
             <span className="brand-copy">
-              <strong>Umi Barokah</strong>
+              <strong>Ummi Barokah</strong>
               <small>SHOP · BELANJA DEKAT</small>
             </span>
           </button>
@@ -2278,13 +2278,13 @@ function App() {
                   Kembali melihat katalog
                 </button>
               </div>
-              <aside className="register-brand-panel" aria-label="Umi Barokah">
+              <aside className="register-brand-panel" aria-label="Ummi Barokah">
                 <div className="register-brand-lockup">
                   <span className="register-brand-icon">
                     <ShoppingBasket size={34} strokeWidth={2.2} />
                   </span>
                   <span>
-                    Umi
+                    Ummi
                     <br />
                     Barokah
                   </span>
@@ -2296,7 +2296,7 @@ function App() {
               <div className="auth-brand-mark">
                 <ShoppingBasket size={25} />
               </div>
-              <p className="eyebrow">UMI BAROKAH SHOP</p>
+              <p className="eyebrow">UMMI BAROKAH SHOP</p>
               <h1>Masuk ke akun</h1>
               <p className="auth-description">
                 Masuk atau daftar untuk melanjutkan pembelian. Pelanggan dapat masuk dengan email,
@@ -2501,7 +2501,7 @@ function App() {
                 <p className="eyebrow">
                   <span className="eyebrow-dot" /> TOKO HARIAN ANDALAN KELUARGA
                 </p>
-                <h1>Umi Barokah Shop</h1>
+                <h1>Ummi Barokah Shop</h1>
                 <p className="welcome-subtitle">
                   Belanja kebutuhan harian, lebih mudah dari rumah.
                 </p>
@@ -3719,7 +3719,7 @@ function App() {
                           </span>
                           <div className="order-location-copy">
                             <p className="eyebrow">PEMBAYARAN TERVERIFIKASI</p>
-                            <strong>Lokasi toko Umi Barokah</strong>
+                            <strong>Lokasi toko Ummi Barokah</strong>
                             <span>Petunjuk arah tersedia selama pesanan ini.</span>
                           </div>
                           <a
@@ -4268,7 +4268,7 @@ function App() {
             {page === 'admin' && (
               <div className="admin-greeting-banner">
                 <p className="admin-greeting-text">{formatAdminGreeting(user)}</p>
-                <span>Selamat bertugas di ruang kerja Umi Barokah Shop.</span>
+                <span>Selamat bertugas di ruang kerja Ummi Barokah Shop.</span>
               </div>
             )}
             <div className="page-heading">
@@ -4650,7 +4650,7 @@ function App() {
                           setMerchantName(value);
                           void saveStoreSettings({ merchantName: value });
                         }}
-                        placeholder="Contoh: UMI BAROKAH SHOP"
+                        placeholder="Contoh: UMMI BAROKAH SHOP"
                       />
                     </label>
                     <label className="form-label" style={{ marginBottom: 0 }}>
@@ -4903,7 +4903,7 @@ function App() {
                 <p className="eyebrow">RINGKASAN USAHA</p>
                 <h1>Aktivitas toko</h1>
                 <p className="page-subtitle">
-                  Pantau transaksi dan kondisi operasional Umi Barokah Shop.
+                  Pantau transaksi dan kondisi operasional Ummi Barokah Shop.
                 </p>
               </div>
               <span className="heading-icon blue">
@@ -5227,7 +5227,7 @@ function App() {
             </div>
             <div className="sales-report-print-area">
               <div className="print-report-heading">
-                <h1>Laporan Penjualan · Umi Barokah Shop</h1>
+                <h1>Laporan Penjualan · Ummi Barokah Shop</h1>
                 <p>
                   {reportFrom || reportTo
                     ? `${reportFrom || 'Awal'} s.d. ${reportTo || 'Sekarang'}`
@@ -5311,7 +5311,7 @@ function App() {
 
       {!showingAuth && (
         <footer className="site-footer">
-          <span>© 2026 Umi Barokah Shop</span>
+          <span>© 2026 Ummi Barokah Shop</span>
           <span>Belanja dekat, hati hangat.</span>
           <a href={mapUrl} target="_blank" rel="noreferrer">
             <MapPin size={14} /> Lokasi toko <ArrowUpRight size={13} />

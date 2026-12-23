@@ -56,7 +56,7 @@ export function QrisCard({
   total,
   customerName = 'Pelanggan',
   customImage = '',
-  merchantName = 'UMI BAROKAH SHOP',
+  merchantName = 'UMMI BAROKAH SHOP',
   adminPhone = '081234567890',
   compact = false,
   hideGuide = false,
@@ -189,7 +189,7 @@ export function QrisCard({
           total,
         })
       : `https://wa.me/62${adminPhone.replace(/\D/g, '').replace(/^0/, '')}?text=${encodeURIComponent(
-          'Halo Admin Umi Barokah Shop, saya ingin konfirmasi pembayaran pesanan.',
+          'Halo Admin Ummi Barokah Shop, saya ingin konfirmasi pembayaran pesanan.',
         )}`;
 
   return (

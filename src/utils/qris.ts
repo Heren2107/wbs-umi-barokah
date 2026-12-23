@@ -51,7 +51,7 @@ export function generateQrisPayload(options: {
   city?: string;
 }): string {
   const {
-    merchantName = 'UMI BAROKAH SHOP',
+    merchantName = 'UMMI BAROKAH SHOP',
     nmid = 'ID1020268899210',
     amount,
     orderId,
@@ -249,7 +249,7 @@ export function buildWhatsAppConfirmationUrl(options: {
 
   const formattedTotal = formatRupiah(total);
 
-  const message = `Halo Admin Umi Barokah Shop,\n\nSaya sudah melakukan pembayaran QRIS untuk pesanan:\n- No. Pesanan: ${orderId}\n- Nama: ${customerName}\n- Total: ${formattedTotal}\n\nMohon dicek dan segera diproses ya. Terima kasih! 🙏`;
+  const message = `Halo Admin Ummi Barokah Shop,\n\nSaya sudah melakukan pembayaran QRIS untuk pesanan:\n- No. Pesanan: ${orderId}\n- Nama: ${customerName}\n- Total: ${formattedTotal}\n\nMohon dicek dan segera diproses ya. Terima kasih! 🙏`;
 
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
 }
