@@ -40,13 +40,13 @@ const pages: Record<Page, { path: string; access: Visitor[] }> = {
   tracking: { path: '/pesanan', access: ['customer'] },
   'order-detail': { path: '/pesanan/:id', access: ['customer'] },
   history: { path: '/riwayat', access: ['customer'] },
-  profile: { path: '/profil', access: ['customer', 'admin', 'owner'] },
+  profile: { path: '/profil', access: ['customer'] },
   admin: { path: '/admin', access: ['admin'] },
   'admin-products': { path: '/admin/produk', access: ['admin'] },
   'admin-orders': { path: '/admin/pesanan', access: ['admin'] },
-  accounts: { path: '/admin/pengguna', access: ['admin'] },
+  accounts: { path: '/owner/pengguna', access: ['owner'] },
   owner: { path: '/owner', access: ['owner'] },
-  'owner-reports': { path: '/laporan', access: ['owner', 'admin'] },
+  'owner-reports': { path: '/laporan', access: ['owner'] },
   'not-found': { path: '*', access: ['guest', 'customer', 'admin', 'owner'] },
 };
 

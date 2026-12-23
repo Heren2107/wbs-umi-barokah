@@ -339,26 +339,6 @@ function canCustomerCancelOrder(order: Order): boolean {
   return order.service === 'Diantar manual' && !order.deliveryConfirmed && !order.paymentProof;
 }
 
-function canAccessPage(role: UserRole, page: Page): boolean {
-  if (page === 'profile') return role === 'customer';
-  if (role === 'customer')
-    return (
-      page === 'shop' ||
-      page === 'cart' ||
-      page === 'product-detail' ||
-      page === 'tracking' ||
-      page === 'history' ||
-      page === 'order-detail'
-    );
-  if (role === 'admin')
-    return (
-      page === 'admin' ||
-      page === 'admin-products' ||
-      page === 'admin-orders'
-    );
-  return page === 'owner' || page === 'owner-reports' || page === 'accounts';
-}
-
 async function readAuthResponse(response: Response): Promise<AuthResponse> {
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new Error('Layanan login belum aktif. Restart server dengan menjalankan npm run dev.');
@@ -1996,30 +1976,35 @@ function App() {
                       : 'Produk sedang tidak tersedia.'}
                   </p>
                 )}
-                <button
-                  type="button"
-                  className="detail-action-row"
-                  onClick={addSelectedToCart}
-                  disabled={
-                    !currentSelectedProduct.isActive ||
-                    selectedRemainingStock < 1 ||
-                    selectedQuantity > selectedRemainingStock
-                  }
-                >
-                  <span className="detail-cart-button">
+                <div className="detail-action-row">
+                  <button
+                    type="button"
+                    className="detail-cart-button"
+                    onClick={addSelectedToCart}
+                    disabled={
+                      !currentSelectedProduct.isActive ||
+                      selectedRemainingStock < 1 ||
+                      selectedQuantity > selectedRemainingStock
+                    }
+                  >
                     <ShoppingCart size={17} /> Keranjang
-                  </span>
-                  <span
+                  </button>
+                  <button
+                    type="button"
                     className="detail-buy-button"
-                    onClick={(event) => {
-                      event.stopPropagation();
+                    onClick={() => {
                       addSelectedToCart();
-                      setCheckoutOpen(true);
+                      goToPage('checkout');
                     }}
+                    disabled={
+                      !currentSelectedProduct.isActive ||
+                      selectedRemainingStock < 1 ||
+                      selectedQuantity > selectedRemainingStock
+                    }
                   >
                     Beli Sekarang
-                  </span>
-                </button>
+                  </button>
+                </div>
               </div>
             </div>
           </section>
@@ -2178,11 +2163,11 @@ function App() {
                       style={{ animationDelay: `${index * 55}ms` }}
                       onClick={(event) => {
                         if ((event.target as HTMLElement).closest('button')) return;
-                        openQuantityPicker(product);
+                        goToPage('product-detail', product.id);
                       }}
                       onKeyDown={(event) => {
                         if (event.target === event.currentTarget &&
-                          (event.key === 'Enter' || event.key === ' ')) openQuantityPicker(product);
+                          (event.key === 'Enter' || event.key === ' ')) goToPage('product-detail', product.id);
                       }}
                       role="button"
                       tabIndex={0}
@@ -3138,14 +3123,14 @@ function App() {
             </div>
             {page === 'admin' && (
               <div className="admin-stats">
-                <button type="button" onClick={() => setPage('admin-products')}>
+                <button type="button" onClick={() => goToPage('admin-products')}>
                   <span>PRODUK AKTIF</span>
                   <strong>{products.filter((product) => product.isActive).length}</strong>
                   <small>
                     <Package size={13} /> Tersedia di katalog
                   </small>
                 </button>
-                <button type="button" onClick={() => setPage('admin-orders')}>
+                <button type="button" onClick={() => goToPage('admin-orders')}>
                   <span>PESANAN BARU</span>
                   <strong>
                     {orders.filter((order) => order.status.startsWith('Menunggu')).length}
@@ -3161,12 +3146,12 @@ function App() {
                     <ArrowDownRight size={13} /> Di bawah 5 unit
                   </small>
                 </button>
-                <button type="button" onClick={() => setPage('admin-orders')}>
+                <button type="button" onClick={() => goToPage('admin-orders')}>
                   <span>PESANAN SIAP DIANTAR</span>
                   <strong>{orders.filter((order) => order.status === 'Siap diambil').length}</strong>
                   <small><Truck size={13} /> Siap diproses</small>
                 </button>
-                <button type="button" onClick={() => setPage('admin-orders')}>
+                <button type="button" onClick={() => goToPage('admin-orders')}>
                   <span>PESANAN SELESAI</span>
                   <strong>{orders.filter((order) => order.status === 'Selesai').length}</strong>
                   <small><Check size={13} /> Pesanan selesai</small>
