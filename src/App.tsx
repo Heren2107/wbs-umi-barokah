@@ -291,6 +291,8 @@ const money = formatRupiah;
 const productsPerPage = 12;
 // Batas kolom INTEGER di PostgreSQL; server menolak angka di atasnya.
 const maxInteger = 2147483647;
+/** Diubah setiap login/logout supaya tab lain di browser yang sama ikut memeriksa sesi. */
+const sessionChangeKey = 'umi-session-changed';
 const paymentDeadlineDuration = 24 * 60 * 60 * 1000;
 
 /** Menghitung daftar produk terlaris berdasarkan total unit terjual dan omzet. */
@@ -456,6 +458,7 @@ function App() {
   const searchInput = useRef<HTMLInputElement>(null);
   const cancelledOrderIds = useRef(new Set<string>());
   const [notice, setNotice] = useState('');
+  const noticeTimer = useRef<number | undefined>(undefined);
 
   const homePage = getHomePage(user?.role ?? 'guest');
   const currentSelectedProduct =
@@ -582,11 +585,56 @@ function App() {
     return () => document.removeEventListener('keydown', focusProductSearch);
   }, []);
 
+  function clearAccountData() {
+    setCart({});
+    setOrders([]);
+    setStockHistories([]);
+    setAuditLogs([]);
+    cartLoadedRef.current = false;
+  }
+
+  /**
+   * Cookie sesi dipakai bersama oleh semua tab. Bila akun diganti di tab lain, tab ini
+   * harus ikut berganti; kalau tidak, aksinya ditolak server atau mengenai akun yang salah.
+   */
+  async function syncSession() {
+    try {
+      const response = await fetch('/api/auth/me');
+      if (!response.ok && response.status !== 401) return;
+      const nextUser = response.ok ? ((await readAuthResponse(response)).user ?? null) : null;
+      if (nextUser?.id === user?.id) return;
+      clearAccountData();
+      setUser(nextUser);
+      if (user) {
+        flash(
+          nextUser
+            ? `Akun di browser ini berganti menjadi ${nextUser.displayName}.`
+            : 'Sesi login sudah berakhir. Silakan masuk kembali.',
+        );
+      }
+    } catch {
+      // Dicoba lagi pada pembaruan data berikutnya
+    }
+  }
+
+  useEffect(() => {
+    if (!authReady) return;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === sessionChangeKey) void syncSession();
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [authReady, user?.id]);
+
   async function refreshStore(syncCart = false) {
     try {
       const response = await fetch('/api/store/bootstrap');
       if (!response.ok) return;
       const data = await response.json();
+      if (data.userId !== undefined && data.userId !== (user?.id ?? null)) {
+        await syncSession();
+        return;
+      }
       if (Array.isArray(data.categories) && data.categories.length > 0) {
         setCategoriesList(data.categories);
       }
@@ -688,6 +736,7 @@ function App() {
       pendingPurchaseRef.current =
         signedInUser.role === 'customer' ? (navigationState?.purchase ?? null) : null;
       setUser(signedInUser);
+      localStorage.setItem(sessionChangeKey, String(Date.now()));
       setShowLoginPassword(false);
       setAuthPassword('');
       setAuthConfirmPassword('');
@@ -713,13 +762,10 @@ function App() {
       const result = await readAuthResponse(response);
       if (!response.ok) throw new Error(result.error || 'Gagal keluar.');
       setUser(null);
+      localStorage.setItem(sessionChangeKey, String(Date.now()));
       navigate(pagePath('shop'), { replace: true });
       setShowLoginPassword(false);
-      setCart({});
-      setOrders([]);
-      setStockHistories([]);
-      setAuditLogs([]);
-      cartLoadedRef.current = false;
+      clearAccountData();
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : 'Gagal keluar. Coba lagi.');
     } finally {
@@ -990,7 +1036,9 @@ function App() {
 
   function flash(message: string) {
     setNotice(message);
-    window.setTimeout(() => setNotice(''), 2600);
+    // Batalkan timer lama supaya pesan baru tidak ikut terhapus sebelum terbaca.
+    window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(''), 2600);
   }
 
   function exportSalesToExcel() {

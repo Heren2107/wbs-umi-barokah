@@ -70,6 +70,7 @@ test('store API persists catalog, cart, orders, stock history, payments, and aud
     assert.ok(bootstrap.json.categories.length >= 5);
     assert.ok(bootstrap.json.products.length >= 6);
     assert.equal(bootstrap.json.orders.length, 0);
+    assert.equal(bootstrap.json.userId, null);
 
     const rice = bootstrap.json.products.find((item) => item.id === 'beras-5kg');
     assert.ok(rice);
@@ -98,6 +99,10 @@ test('store API persists catalog, cart, orders, stock history, payments, and aud
     assert.equal(adminLogin.status, 200);
     const adminCookie = adminLogin.headers.get('set-cookie')?.split(';')[0];
     assert.ok(adminCookie);
+
+    // Bootstrap names the session's account so a stale tab can notice an account switch
+    const adminBootstrap = await requestJson('/api/store/bootstrap', { cookie: adminCookie });
+    assert.equal(adminBootstrap.json.userId, adminLogin.json.user.id);
 
     // Sync customer cart to DB
     const cartPut = await requestJson('/api/store/cart', {

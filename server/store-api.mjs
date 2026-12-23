@@ -559,6 +559,7 @@ export function createStoreHandler({ database }) {
           ? await Promise.all([listStockHistories(), listAuditLogs()])
           : [[], []];
         return sendJson(response, 200, {
+          userId: user ? Number(user.id) : null,
           categories,
           products,
           settings,
