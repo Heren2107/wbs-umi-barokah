@@ -21,7 +21,7 @@ Seluruh data tersimpan di SQLite lokal (`data/umi-barokah.sqlite`) dan otomatis 
 
 ## Deploy ke Vercel
 
-Vercel menggunakan **Neon PostgreSQL** sebagai database terpusat (`api/auth/[...path].mjs` dan `api/store/[...path].mjs`). Hubungkan database Neon ke proyek Vercel, lalu tambahkan environment variables berikut untuk Production (dan Preview bila diperlukan):
+Vercel menggunakan **Neon PostgreSQL** sebagai database terpusat (`api/auth/index.mjs` dan `api/store/index.mjs`). Hubungkan database Neon ke proyek Vercel, lalu tambahkan environment variables berikut untuk Production (dan Preview bila diperlukan):
 - `DATABASE_URL`
 - `ADMIN_USERNAME` dan `ADMIN_PASSWORD` (minimal 12 karakter)
 - `OWNER_USERNAME` dan `OWNER_PASSWORD` (minimal 12 karakter)

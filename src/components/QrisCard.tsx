@@ -44,6 +44,7 @@ interface QrisCardProps {
   adminPhone?: string;
   compact?: boolean;
   onPaymentConfirmed?: (proofUrl: string) => void;
+  /** URL gambar bukti yang sudah terkirim (dari API). */
   existingProof?: string;
   paymentDeadlineAt?: number;
 }

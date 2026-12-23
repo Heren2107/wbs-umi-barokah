@@ -121,6 +121,7 @@ interface Order {
   deliveryConfirmed: boolean;
   total: number;
   status: OrderStatus;
+  /** URL gambar di API (bukan data URL); kosong berarti belum ada foto/bukti. */
   proofPhoto?: string;
   paymentProof?: string;
   paymentRejectionReason?: string;
@@ -288,6 +289,8 @@ const categoryAliases: Record<string, string[]> = {
 };
 const money = formatRupiah;
 const productsPerPage = 12;
+// Batas kolom INTEGER di PostgreSQL; server menolak angka di atasnya.
+const maxInteger = 2147483647;
 const paymentDeadlineDuration = 24 * 60 * 60 * 1000;
 
 /** Menghitung daftar produk terlaris berdasarkan total unit terjual dan omzet. */
@@ -928,16 +931,10 @@ function App() {
     (currentCatalogPage - 1) * productsPerPage,
     currentCatalogPage * productsPerPage,
   );
-  const visibleOrders =
-    user?.role === 'customer'
-      ? orders.filter(
-          (order) => order.phone.replace(/\D/g, '') === (user.phone ?? '').replace(/\D/g, ''),
-        )
-      : orders;
-  const activeOrders = visibleOrders.filter(
+  const activeOrders = orders.filter(
     (order) => order.status !== 'Selesai' && order.status !== 'Dibatalkan',
   );
-  const historyOrders = visibleOrders.filter(
+  const historyOrders = orders.filter(
     (order) => order.status === 'Selesai' || order.status === 'Dibatalkan',
   );
   const trackedOrders = activeOrders.filter(
@@ -984,7 +981,7 @@ function App() {
       (categoryAliases[adminCategory] ?? [adminCategory]).includes(product.category),
   );
   const selectedCustomerOrder =
-    routePage === 'order-detail' ? visibleOrders.find((order) => order.id === routeId) : undefined;
+    routePage === 'order-detail' ? orders.find((order) => order.id === routeId) : undefined;
   const orderDetailReturnPage =
     navigationState?.returnTo ??
     (selectedCustomerOrder && historyOrders.includes(selectedCustomerOrder)
@@ -3934,11 +3931,25 @@ function App() {
               <div className="form-row">
                 <label className="form-label">
                   Harga (Rp)
-                  <input name="price" type="number" min="1" required placeholder="15000" />
+                  <input
+                    name="price"
+                    type="number"
+                    min="1"
+                    max={maxInteger}
+                    required
+                    placeholder="15000"
+                  />
                 </label>
                 <label className="form-label">
                   Stok awal
-                  <input name="stock" type="number" min="0" required placeholder="10" />
+                  <input
+                    name="stock"
+                    type="number"
+                    min="0"
+                    max={maxInteger}
+                    required
+                    placeholder="10"
+                  />
                 </label>
               </div>
               <label className="form-label">
@@ -4033,6 +4044,7 @@ function App() {
                 <input
                   type="number"
                   min={1}
+                  max={maxInteger}
                   required
                   value={editProductPrice}
                   onChange={(event) => setEditProductPrice(event.target.value)}
@@ -4041,7 +4053,7 @@ function App() {
               <label className="form-label">
                 URL atau unggah foto baru (maks. 2 MB)
                 <input
-                  value={editProductImage.startsWith('data:') ? '' : editProductImage}
+                  value={/^(data:|\/api\/)/.test(editProductImage) ? '' : editProductImage}
                   onChange={(event) => setEditProductImage(event.target.value)}
                   placeholder="https://..."
                 />
@@ -4119,6 +4131,7 @@ function App() {
                   type="number"
                   required
                   min={stockMode === 'set' ? 0 : 1}
+                  max={maxInteger}
                   value={stockAmount}
                   onChange={(event) => setStockAmount(event.target.value)}
                 />
@@ -4267,6 +4280,7 @@ function App() {
                   autoFocus
                   required
                   rows={4}
+                  maxLength={500}
                   value={deliveryAddress}
                   onChange={(event) => setDeliveryAddress(event.target.value)}
                   placeholder="Nama jalan, nomor rumah, RT/RW, kelurahan, kecamatan, dan patokan"
@@ -4356,7 +4370,7 @@ function App() {
                 <textarea
                   required
                   rows={3}
-                  maxLength={300}
+                  maxLength={235}
                   value={customRejectionReason}
                   onChange={(event) => setCustomRejectionReason(event.target.value)}
                   placeholder="Tulis alasan yang jelas untuk pelanggan"
@@ -4650,7 +4664,7 @@ function OrderCard({
       {/* Payment Proof Photo Link for Customer and Admin */}
       {order.paymentProof && (
         <a className="proof-photo" href={order.paymentProof} target="_blank" rel="noreferrer">
-          <img src={order.paymentProof} alt="Bukti transfer pembayaran QRIS" />
+          <img src={order.paymentProof} alt="Bukti transfer pembayaran QRIS" loading="lazy" />
           <span>Foto Bukti Transfer QRIS ({order.customer})</span>
           <ArrowUpRight size={14} />
         </a>
@@ -4659,7 +4673,7 @@ function OrderCard({
       {/* Receipt Proof Photo for Receiving Order */}
       {order.proofPhoto && (
         <a className="proof-photo" href={order.proofPhoto} target="_blank" rel="noreferrer">
-          <img src={order.proofPhoto} alt="Bukti foto penerimaan pesanan" />
+          <img src={order.proofPhoto} alt="Bukti foto penerimaan pesanan" loading="lazy" />
           <span>Foto bukti penerimaan</span>
           <ArrowUpRight size={14} />
         </a>

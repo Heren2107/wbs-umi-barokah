@@ -1,8 +1,9 @@
 /**
  * ============================================================================
- * api/store/[...path].mjs — Entry Point Vercel Serverless untuk Data Toko
+ * api/store/index.mjs — Entry Point Vercel Serverless untuk Data Toko
  * ============================================================================
- * Menangkap seluruh permintaan /api/store/* di Vercel, menggunakan koneksi
+ * Menerima seluruh permintaan /api/store/* lewat rewrite di vercel.json (route
+ * [...path] di Vercel hanya cocok satu segmen), menggunakan koneksi
  * Neon PostgreSQL bersama (getNeonRuntime), dan meneruskannya ke store-api.
  */
 
@@ -21,6 +22,7 @@ export default async function handleNeonStoreRequest(request, response) {
     const handler = await storeHandlerPromise;
     await handler(request, response);
   } catch (error) {
+    storeHandlerPromise = undefined;
     console.error('Store database initialization failed:', error);
     response.writeHead(503, {
       'Content-Type': 'application/json; charset=utf-8',

@@ -158,11 +158,20 @@ export async function getNeonRuntime() {
 
   if (!neonRuntimePromise) {
     const pool = new Pool({ connectionString, max: 1 });
-    neonRuntimePromise = initializeNeonAuthDatabase(pool).then((runtime) => ({
-      ...runtime,
-      authHandler: createAuthHandler(runtime),
-      pool,
-    }));
+    // Tanpa listener ini, koneksi idle yang diputus Neon mematikan proses function.
+    pool.on('error', (error) => console.error('Neon idle connection error:', error));
+    neonRuntimePromise = initializeNeonAuthDatabase(pool)
+      .then((runtime) => ({
+        ...runtime,
+        authHandler: createAuthHandler(runtime),
+        pool,
+      }))
+      .catch((error) => {
+        // Jangan simpan kegagalan, supaya permintaan berikutnya mencoba lagi.
+        neonRuntimePromise = undefined;
+        void pool.end().catch(() => {});
+        throw error;
+      });
   }
   return neonRuntimePromise;
 }

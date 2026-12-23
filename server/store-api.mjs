@@ -28,6 +28,13 @@ import {
 
 const maxJsonBytes = 4 * 1024 * 1024;
 const maxImageDataUrlBytes = 3 * 1024 * 1024;
+// Batas kolom PostgreSQL di db-schema.mjs. SQLite lokal tidak menegakkannya, jadi harus
+// diperiksa di sini sebelum tulisan pertama agar data tidak berubah setengah jalan.
+const maxInteger = 2147483647;
+const maxAddressLength = 500;
+const maxReasonLength = 255;
+const rejectionPrefix = 'Pembayaran ditolak: ';
+const maxRejectionReasonLength = maxReasonLength - rejectionPrefix.length;
 export const paymentDeadlineMs = 24 * 60 * 60 * 1000;
 
 function parseStoreJson(request) {
@@ -58,6 +65,27 @@ function validateImageDataUrl(value, label = 'Gambar') {
     throw new HttpError(400, `Ukuran ${label.toLowerCase()} maksimal 2 MB.`);
   }
   return url;
+}
+
+function requireMaxInteger(value, label) {
+  if (value > maxInteger) {
+    throw new HttpError(400, `${label} maksimal ${maxInteger.toLocaleString('id-ID')}.`);
+  }
+}
+
+function productImagePath(productId) {
+  return `/api/store/products/${encodeURIComponent(productId)}/image`;
+}
+
+function sendImageDataUrl(response, dataUrl, cacheControl) {
+  const [, subtype, content] = /^data:image\/([a-z]+);base64,(.*)$/is.exec(dataUrl);
+  const type = subtype.toLowerCase();
+  response.writeHead(200, {
+    'Content-Type': `image/${type === 'jpg' ? 'jpeg' : type}`,
+    'Cache-Control': cacheControl,
+    'X-Content-Type-Options': 'nosniff',
+  });
+  response.end(Buffer.from(content, 'base64'));
 }
 
 function canCustomerCancelRow(order, payment) {
@@ -143,7 +171,8 @@ export function createStoreHandler({ database }) {
       if (!product) continue;
       const stockBefore = Number(product.stock);
       const quantity = Number(item.quantity);
-      const stockAfter = stockBefore + quantity;
+      // Dibatasi agar stok yang nyaris penuh tidak menggagalkan pembatalan pesanan.
+      const stockAfter = Math.min(maxInteger, stockBefore + quantity);
       await dbRun(
         database,
         'UPDATE products SET stock = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
@@ -168,17 +197,17 @@ export function createStoreHandler({ database }) {
   async function cancelExpiredOrders() {
     const candidateOrders = await dbAll(
       database,
-      `SELECT orders.*, payments.proof_path AS payment_proof_path
+      `SELECT orders.id, orders.status, orders.payment_deadline
        FROM orders
        LEFT JOIN payments ON payments.order_id = orders.id
        WHERE orders.payment_method = 'QRIS'
          AND orders.status IN ('Menunggu pembayaran', 'Menunggu konfirmasi')
-         AND orders.payment_deadline IS NOT NULL`,
+         AND orders.payment_deadline IS NOT NULL
+         AND COALESCE(payments.proof_path, '') = ''`,
     );
     const now = Date.now();
     const expiredIds = [];
     for (const order of candidateOrders) {
-      if (order.payment_proof_path) continue;
       const deadlineMs = Date.parse(toIsoString(order.payment_deadline) ?? '');
       if (Number.isFinite(deadlineMs) && deadlineMs <= now) {
         const previousStatus = order.status;
@@ -217,12 +246,18 @@ export function createStoreHandler({ database }) {
     }));
   }
 
+  // Foto unggahan dikirim sebagai URL (lihat batas respons di listOrdersForUser). Versinya
+  // memakai waktu ubah dan ukuran foto supaya cache browser berganti saat foto diganti.
   async function listProducts() {
     const rows = await dbAll(
       database,
       `SELECT products.id, products.name, categories.name AS category_name, products.category_id,
-              products.price, products.stock, products.unit, products.image_path,
-              products.description, products.is_active, products.created_at, products.updated_at
+              products.price, products.stock, products.unit, products.description,
+              products.is_active, products.updated_at,
+              CASE WHEN products.image_path LIKE 'data:%' THEN '' ELSE products.image_path END
+                AS image_url,
+              CASE WHEN products.image_path LIKE 'data:%' THEN length(products.image_path) ELSE 0 END
+                AS image_size
        FROM products
        JOIN categories ON categories.id = products.category_id
        ORDER BY products.created_at DESC, products.id ASC`,
@@ -235,7 +270,10 @@ export function createStoreHandler({ database }) {
       price: Number(row.price),
       stock: Number(row.stock),
       unit: row.unit || 'pcs',
-      image: row.image_path || '',
+      image:
+        Number(row.image_size) > 0
+          ? `${productImagePath(row.id)}?v=${Date.parse(toIsoString(row.updated_at)) || 0}-${row.image_size}`
+          : row.image_url || '',
       description: row.description || '',
       isActive: toBoolean(row.is_active),
     }));
@@ -308,15 +346,23 @@ export function createStoreHandler({ database }) {
     return normalized;
   }
 
+  // Gambar bukti sengaja tidak ikut dibaca: Vercel membatasi respons 4,5 MB, jadi
+  // daftar hanya memuat URL dan isi gambar diambil per pesanan lewat endpoint GET.
   async function listOrdersForUser(user) {
+    const orderColumns = `id, user_id, recipient_name, recipient_phone, fulfillment_type, address,
+              note, payment_method, subtotal, delivery_confirmed, total_amount, status,
+              payment_deadline, created_at, proof_photo <> '' AS has_proof_photo`;
     const rows =
       user.role === 'customer'
         ? await dbAll(
             database,
-            'SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC, id DESC',
+            `SELECT ${orderColumns} FROM orders WHERE user_id = ? ORDER BY created_at DESC, id DESC`,
             user.id,
           )
-        : await dbAll(database, 'SELECT * FROM orders ORDER BY created_at DESC, id DESC');
+        : await dbAll(
+            database,
+            `SELECT ${orderColumns} FROM orders ORDER BY created_at DESC, id DESC`,
+          );
 
     if (rows.length === 0) return [];
 
@@ -333,7 +379,12 @@ export function createStoreHandler({ database }) {
       itemsByOrder.set(item.order_id, list);
     }
 
-    const allPayments = await dbAll(database, 'SELECT * FROM payments');
+    const allPayments = await dbAll(
+      database,
+      `SELECT order_id, status, rejection_reason, verified_at, paid_at, proof_uploaded_at,
+              proof_path <> '' AS has_proof
+       FROM payments`,
+    );
     const paymentByOrder = new Map();
     for (const payment of allPayments) {
       paymentByOrder.set(payment.order_id, payment);
@@ -357,6 +408,9 @@ export function createStoreHandler({ database }) {
 
     return rows.map((order) => {
       const payment = paymentByOrder.get(order.id);
+      const orderUrl = `/api/store/orders/${encodeURIComponent(order.id)}`;
+      // Versi pada URL membuat browser memuat ulang gambar saat bukti diganti.
+      const proofVersion = Date.parse(toIsoString(payment?.proof_uploaded_at) ?? '') || 0;
       return {
         id: order.id,
         userId: order.user_id === null ? undefined : Number(order.user_id),
@@ -371,8 +425,10 @@ export function createStoreHandler({ database }) {
         deliveryConfirmed: toBoolean(order.delivery_confirmed),
         total: Number(order.total_amount),
         status: order.status,
-        proofPhoto: order.proof_photo || undefined,
-        paymentProof: payment?.proof_path || undefined,
+        proofPhoto: toBoolean(order.has_proof_photo) ? `${orderUrl}/receipt-photo` : undefined,
+        paymentProof: toBoolean(payment?.has_proof)
+          ? `${orderUrl}/payment-proof?v=${proofVersion}`
+          : undefined,
         paymentStatus: payment?.status || 'Belum Dibayar',
         paymentRejectionReason: payment?.rejection_reason || undefined,
         paymentDeadlineAt: toIsoString(order.payment_deadline),
@@ -448,6 +504,44 @@ export function createStoreHandler({ database }) {
     const path = url.pathname;
 
     try {
+      // [GET /api/store/orders/:id/(payment-proof|receipt-photo)] Gambar bukti per pesanan.
+      // Dilayani sebelum pembatalan otomatis karena satu halaman memuat banyak gambar paralel.
+      const imageMatch = path.match(
+        /^\/api\/store\/orders\/([^/]+)\/(payment-proof|receipt-photo)$/,
+      );
+      if (imageMatch && request.method === 'GET') {
+        const user = await getCurrentUser(request);
+        if (!user) throw new HttpError(401, 'Silakan login untuk melanjutkan.');
+        const orderId = decodeURIComponent(imageMatch[1]);
+        const order = await dbGet(database, 'SELECT user_id FROM orders WHERE id = ?', orderId);
+        if (!order) throw new HttpError(404, 'Pesanan tidak ditemukan.');
+        const isStaff = user.role === 'admin' || user.role === 'owner';
+        if (!isStaff && Number(order.user_id) !== Number(user.id)) {
+          throw new HttpError(403, 'Anda tidak dapat mengakses pesanan ini.');
+        }
+        const row = await dbGet(
+          database,
+          imageMatch[2] === 'payment-proof'
+            ? 'SELECT proof_path AS image FROM payments WHERE order_id = ?'
+            : 'SELECT proof_photo AS image FROM orders WHERE id = ?',
+          orderId,
+        );
+        if (!row?.image) throw new HttpError(404, 'Gambar bukti tidak ditemukan.');
+        return sendImageDataUrl(response, row.image, 'private, no-store');
+      }
+
+      // [GET /api/store/products/:id/image] Foto produk unggahan (publik seperti katalognya)
+      const productImageMatch = path.match(/^\/api\/store\/products\/([^/]+)\/image$/);
+      if (productImageMatch && request.method === 'GET') {
+        const row = await dbGet(
+          database,
+          "SELECT image_path FROM products WHERE id = ? AND image_path LIKE 'data:%'",
+          decodeURIComponent(productImageMatch[1]),
+        );
+        if (!row) throw new HttpError(404, 'Foto produk tidak ditemukan.');
+        return sendImageDataUrl(response, row.image_path, 'public, max-age=31536000, immutable');
+      }
+
       await cancelExpiredOrders();
 
       // [GET /api/store/bootstrap] Muat paket data awal (katalog, pengaturan, keranjang, pesanan)
@@ -615,6 +709,11 @@ export function createStoreHandler({ database }) {
         if (!Number.isFinite(stock) || stock < 0) {
           throw new HttpError(400, 'Stok produk tidak boleh negatif.');
         }
+        requireMaxInteger(price, 'Harga produk');
+        requireMaxInteger(stock, 'Stok produk');
+        if (categoryName.length > 60) {
+          throw new HttpError(400, 'Nama kategori maksimal 60 karakter.');
+        }
         if (description && (description.length < 10 || description.length > 500)) {
           throw new HttpError(400, 'Deskripsi produk harus terdiri dari 10 sampai 500 karakter.');
         }
@@ -699,14 +798,19 @@ export function createStoreHandler({ database }) {
         if (!Number.isFinite(price) || price <= 0) {
           throw new HttpError(400, 'Harga produk harus lebih dari 0.');
         }
+        requireMaxInteger(price, 'Harga produk');
         const unit =
           body.unit !== undefined ? String(body.unit).trim().slice(0, 30) || 'pcs' : existing.unit;
         let imagePath = existing.image_path;
         if (body.image !== undefined) {
           const rawImage = String(body.image).trim();
-          imagePath = rawImage.startsWith('data:')
-            ? validateImageDataUrl(rawImage, 'Foto produk')
-            : rawImage;
+          // Form edit mengirim balik URL dari katalog bila foto tidak diganti.
+          const isStoredImage = rawImage.split('?')[0].endsWith(productImagePath(productId));
+          if (rawImage.startsWith('data:')) {
+            imagePath = validateImageDataUrl(rawImage, 'Foto produk');
+          } else if (!isStoredImage) {
+            imagePath = rawImage;
+          }
         }
         let categoryId = Number(existing.category_id);
         if (body.category !== undefined) {
@@ -810,6 +914,7 @@ export function createStoreHandler({ database }) {
             }
             changedQuantity = quantity;
           }
+          requireMaxInteger(stockAfter, 'Stok produk');
           if (stockAfter !== stockBefore) {
             await dbRun(
               database,
@@ -843,6 +948,7 @@ export function createStoreHandler({ database }) {
             throw new HttpError(400, 'Perubahan stok harus berupa bilangan bulat selain 0.');
           }
           stockAfter = Math.max(0, stockBefore + delta);
+          requireMaxInteger(stockAfter, 'Stok produk');
           const appliedDelta = stockAfter - stockBefore;
           if (appliedDelta !== 0) {
             await dbRun(
@@ -860,7 +966,9 @@ export function createStoreHandler({ database }) {
               Math.abs(appliedDelta),
               stockBefore,
               stockAfter,
-              String(body.note ?? '').trim() || 'Penyesuaian stok oleh Admin.',
+              String(body.note ?? '')
+                .trim()
+                .slice(0, 255) || 'Penyesuaian stok oleh Admin.',
             );
           }
         }
@@ -931,15 +1039,24 @@ export function createStoreHandler({ database }) {
         if (fulfillmentType === 'Diantar manual' && !address) {
           throw new HttpError(400, 'Alamat pengiriman wajib diisi untuk pesanan diantar.');
         }
+        if (address.length > maxAddressLength) {
+          throw new HttpError(400, `Alamat pengiriman maksimal ${maxAddressLength} karakter.`);
+        }
 
-        const resolvedItems = [];
-        let subtotal = 0;
+        // Produk yang dikirim berulang dijumlahkan dulu agar stoknya diperiksa sekaligus.
+        const quantityByProduct = new Map();
         for (const rawItem of rawItems) {
           const productId = String(rawItem?.productId ?? '');
           const quantity = Math.floor(Number(rawItem?.quantity));
           if (!productId || !Number.isFinite(quantity) || quantity <= 0) {
             throw new HttpError(400, 'Jumlah barang pada keranjang tidak valid.');
           }
+          quantityByProduct.set(productId, (quantityByProduct.get(productId) ?? 0) + quantity);
+        }
+
+        const resolvedItems = [];
+        let subtotal = 0;
+        for (const [productId, quantity] of quantityByProduct) {
           const product = await dbGet(
             database,
             'SELECT id, name, price, stock, is_active FROM products WHERE id = ?',
@@ -965,6 +1082,8 @@ export function createStoreHandler({ database }) {
             stockBefore: Number(product.stock),
           });
         }
+
+        requireMaxInteger(subtotal, 'Total pesanan');
 
         const orderId = await generateUniqueOrderId();
         const deliveryConfirmed = fulfillmentType !== 'Diantar manual';
@@ -1119,13 +1238,33 @@ export function createStoreHandler({ database }) {
         const orderId = decodeURIComponent(rejectMatch[1]);
         const order = await dbGet(database, 'SELECT * FROM orders WHERE id = ?', orderId);
         if (!order) throw new HttpError(404, 'Pesanan tidak ditemukan.');
+        const payment = await dbGet(
+          database,
+          "SELECT proof_path <> '' AS has_proof FROM payments WHERE order_id = ?",
+          orderId,
+        );
+        if (
+          !['Menunggu pembayaran', 'Menunggu konfirmasi'].includes(order.status) ||
+          !toBoolean(payment?.has_proof)
+        ) {
+          throw new HttpError(
+            400,
+            'Hanya bukti pembayaran yang menunggu verifikasi yang dapat ditolak.',
+          );
+        }
         const body = await parseStoreJson(request);
         const reason = String(body.reason ?? '').trim();
         if (!reason) throw new HttpError(400, 'Alasan penolakan pembayaran wajib diisi.');
+        if (reason.length > maxRejectionReasonLength) {
+          throw new HttpError(
+            400,
+            `Alasan penolakan maksimal ${maxRejectionReasonLength} karakter.`,
+          );
+        }
         await dbRun(
           database,
           "UPDATE payments SET proof_path = '', rejection_reason = ?, status = 'Ditolak', verified_by = ?, verified_at = ?, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?",
-          reason.slice(0, 255),
+          reason,
           user.id,
           new Date().toISOString(),
           orderId,
@@ -1140,7 +1279,7 @@ export function createStoreHandler({ database }) {
           order.status,
           'Menunggu pembayaran',
           user.id,
-          `Pembayaran ditolak: ${reason}`,
+          `${rejectionPrefix}${reason}`,
         );
         await writeAuditLog({
           userId: user.id,
@@ -1180,6 +1319,9 @@ export function createStoreHandler({ database }) {
         const reason =
           String(body.reason ?? '').trim() ||
           (user.role === 'admin' ? 'Dibatalkan oleh Admin.' : 'Dibatalkan oleh pelanggan.');
+        if (reason.length > maxReasonLength) {
+          throw new HttpError(400, `Alasan pembatalan maksimal ${maxReasonLength} karakter.`);
+        }
         await dbRun(
           database,
           "UPDATE orders SET status = 'Dibatalkan', updated_at = CURRENT_TIMESTAMP WHERE id = ?",

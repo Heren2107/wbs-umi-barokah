@@ -1,8 +1,9 @@
 /**
  * ============================================================================
- * api/auth/[...path].mjs — Entry Point Vercel Serverless untuk Autentikasi
+ * api/auth/index.mjs — Entry Point Vercel Serverless untuk Autentikasi
  * ============================================================================
- * Menangkap seluruh permintaan /api/auth/* di lingkungan produksi Vercel dan
+ * Menerima seluruh permintaan /api/auth/* lewat rewrite di vercel.json (route
+ * [...path] di Vercel hanya cocok satu segmen) dan
  * meneruskannya ke handler autentikasi berbasis Neon PostgreSQL.
  */
 
