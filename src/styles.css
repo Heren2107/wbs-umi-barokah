@@ -7766,18 +7766,19 @@ p {
 }
 
 .order-summary-more {
-  padding: 9px 0 11px;
+  padding: 11px 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  border-top: 1px dashed #e7ede3;
-  color: #5b6d5e;
-  font-size: 12px;
+  justify-content: center;
+  border-top: 1px solid #edf1ea;
+  color: #2f5a3e;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: center;
 }
 
-.order-summary-more b {
-  color: #245a38;
-  font-size: 12px;
+.order-summary-more:hover {
+  color: #1d422a;
 }
 
 .order-summary-footer {
@@ -7856,10 +7857,6 @@ p {
 
 .app-shell[data-theme='dark'] .order-summary-more {
   border-top-color: #303d34;
-  color: #a9baa9;
-}
-
-.app-shell[data-theme='dark'] .order-summary-more b {
   color: #c1dd91;
 }
 
@@ -8455,6 +8452,7 @@ p {
   gap: 8px;
   white-space: nowrap;
 }
+
 .data-table td small.stock-status-pill,
 .stock-cell-wrap .stock-status-pill {
   display: inline-flex;
@@ -8468,20 +8466,24 @@ p {
   line-height: 1.25;
   white-space: nowrap;
 }
+
 .stock-status-pill.empty {
   background: #fde8e6;
   color: #b5382c;
 }
+
 .stock-status-pill.low {
   background: #fef3c7;
   color: #9a520c;
 }
+
 .product-admin-actions {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
   gap: 7px;
 }
+
 .table-action-btn {
   padding: 6px 11px;
   display: inline-flex;
@@ -8501,33 +8503,40 @@ p {
     border-color 0.16s ease,
     color 0.16s ease;
 }
+
 .table-action-btn.is-stock {
   border-color: #b8d8be;
   background: #f2faf3;
   color: #215936;
 }
+
 .table-action-btn.is-stock:hover {
   background: #e2f2e5;
   border-color: #8cc298;
 }
+
 .table-action-btn.is-danger {
   border-color: #ebc2bc;
   background: #fff6f5;
   color: #b5382c;
 }
+
 .table-action-btn.is-danger:hover {
   background: #fde8e5;
   border-color: #dcaba4;
 }
+
 .table-action-btn.is-edit {
   border-color: #d3dcd0;
   background: #f9fbf8;
   color: #36493a;
 }
+
 .table-action-btn.is-edit:hover {
   background: #edf2eb;
   border-color: #b6c4b2;
 }
+
 .account-actions .quiet-button {
   padding: 6px 11px;
   border: 1px solid #d3dcd0;
@@ -8535,39 +8544,139 @@ p {
   background: #f9fbf8;
   font-size: 11.5px;
 }
+
 .account-actions .quiet-button:hover:not(:disabled) {
   background: #edf2eb;
 }
+
 .account-actions .quiet-button.account-delete-button {
   border-color: #ebc2bc;
   background: #fff6f5;
   color: #b5382c;
 }
+
 .account-actions .quiet-button.account-delete-button:hover:not(:disabled) {
   background: #fde8e5;
 }
+
 .app-shell[data-theme='dark'] .table-action-btn.is-stock {
   background: #1b2e22;
   border-color: #3c6a4a;
   color: #a8e0b6;
 }
+
 .app-shell[data-theme='dark'] .table-action-btn.is-danger,
 .app-shell[data-theme='dark'] .account-actions .quiet-button.account-delete-button {
   background: #33201e;
   border-color: #7c423d;
   color: #f4aca5;
 }
+
 .app-shell[data-theme='dark'] .table-action-btn.is-edit,
 .app-shell[data-theme='dark'] .account-actions .quiet-button {
   background: #222b25;
   border-color: #38463c;
   color: #dce7de;
 }
+
 .app-shell[data-theme='dark'] .stock-status-pill.empty {
   background: #3b201e;
   color: #f7aba4;
 }
+
 .app-shell[data-theme='dark'] .stock-status-pill.low {
   background: #382a13;
   color: #f7d58b;
+}
+
+/* --- Kolom Perubahan Stok Satu Baris & Modal Pratinjau Produk --- */
+.stock-change-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.data-table td .stock-change-cell strong {
+  display: inline;
+  color: #20462e;
+  font-weight: 800;
+}
+.table-action-btn.is-preview {
+  border-color: #c2d6e4;
+  background: #f2f8fc;
+  color: #245778;
+}
+.table-action-btn.is-preview:hover {
+  background: #e1eff8;
+  border-color: #97bdd8;
+}
+.product-modal-actions {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 10px;
+}
+.product-modal-actions .checkout-button {
+  margin-top: 0;
+}
+.product-preview-trigger {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1.5px solid #c2d6e4;
+  border-radius: 10px;
+  background: #f2f8fc;
+  color: #245778;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.product-preview-trigger:hover {
+  background: #e1eff8;
+}
+.preview-overlay {
+  z-index: 85;
+}
+.product-preview-modal {
+  width: min(760px, 100%);
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+}
+.preview-mode-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid #e3e8df;
+}
+.preview-card-stage {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0;
+}
+.preview-card-stage .product-card {
+  width: min(320px, 100%);
+}
+.preview-detail-layout {
+  gap: 24px;
+}
+@media (max-width: 640px) {
+  .preview-detail-layout {
+    grid-template-columns: 1fr;
+  }
+  .product-modal-actions {
+    grid-template-columns: 1fr;
+  }
+}
+.app-shell[data-theme='dark'] .data-table td .stock-change-cell strong {
+  color: #c1dd91;
+}
+.app-shell[data-theme='dark'] .table-action-btn.is-preview,
+.app-shell[data-theme='dark'] .product-preview-trigger {
+  background: #1b2a34;
+  border-color: #3c5f77;
+  color: #a8d5f2;
+}
+.app-shell[data-theme='dark'] .preview-mode-tabs {
+  border-bottom-color: #303d34;
 }

@@ -491,6 +491,8 @@ function App() {
   const [addProductOpen, setAddProductOpen] = useState(false);
   const [newProductImageData, setNewProductImageData] = useState('');
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [previewProduct, setPreviewProduct] = useState<Product | null>(null);
+  const [previewMode, setPreviewMode] = useState<'card' | 'detail'>('card');
   const [editProductName, setEditProductName] = useState('');
   const [editProductCategory, setEditProductCategory] = useState('');
   const [editProductPrice, setEditProductPrice] = useState('');
@@ -615,6 +617,7 @@ function App() {
     setShowLoginPassword(false);
     setAddProductOpen(false);
     setEditingProduct(null);
+    setPreviewProduct(null);
     setStockModalProduct(null);
     setAdminCancelOrderTarget(null);
     setRejectionOrder(null);
@@ -1421,34 +1424,33 @@ function App() {
   function buyAgain(order: Order) {
     let addedCount = 0;
     const skippedNames: string[] = [];
-    setCart((current) => {
-      const next = { ...current };
-      for (const item of order.items) {
-        const product = products.find((candidate) => candidate.id === item.productId);
-        if (!product || !product.isActive || product.stock <= 0) {
-          skippedNames.push(item.name);
-          continue;
-        }
-        const currentQty = next[product.id] ?? 0;
-        const targetQty = Math.min(product.stock, currentQty + item.quantity);
-        if (targetQty > currentQty) {
-          next[product.id] = targetQty;
-          addedCount += 1;
-        } else {
-          skippedNames.push(item.name);
-        }
+    const nextCart: Record<string, number> = { ...cart };
+    for (const item of order.items) {
+      const product = products.find((candidate) => candidate.id === item.productId);
+      if (!product || !product.isActive || product.stock <= 0) {
+        skippedNames.push(item.name);
+        continue;
       }
-      return next;
-    });
+      const currentQty = nextCart[product.id] ?? 0;
+      const targetQty = Math.min(product.stock, currentQty + item.quantity);
+      if (targetQty > currentQty) {
+        nextCart[product.id] = targetQty;
+        addedCount += 1;
+      } else {
+        skippedNames.push(item.name);
+      }
+    }
     if (addedCount > 0) {
+      setCart(nextCart);
       flash(
         skippedNames.length > 0
           ? `Produk tersedia ditambahkan ke keranjang (${skippedNames.length} produk sedang habis/tidak aktif).`
           : 'Produk dari pesanan ditambahkan kembali ke keranjang.',
+        skippedNames.length > 0 ? 'warning' : 'success',
       );
       goToPage('cart');
     } else {
-      flash('Semua produk pada pesanan ini sedang tidak tersedia atau stok habis.');
+      flash('Semua produk pada pesanan ini sedang tidak tersedia atau stok habis.', 'warning');
     }
   }
 
@@ -3272,34 +3274,65 @@ function App() {
                         {order.status}
                       </span>
                     </div>
-                    <div className="history-shopee-items">
-                      {order.items.map((item) => {
-                        const catalogProduct = products.find(
-                          (product) => product.id === item.productId,
-                        );
-                        return (
-                          <div className="history-shopee-item" key={item.productId}>
-                            {catalogProduct?.image ? (
-                              <img src={catalogProduct.image} alt={item.name} />
-                            ) : (
-                              <span className="history-item-placeholder">
-                                <Package size={20} />
-                              </span>
-                            )}
-                            <div className="history-shopee-item-info">
-                              <strong>{item.name}</strong>
-                              <small>x{item.quantity} pcs</small>
-                            </div>
-                            <strong className="history-shopee-item-price">
-                              {money(item.price * item.quantity)}
-                            </strong>
-                          </div>
-                        );
-                      })}
+                    <div
+                      className="order-summary-clickable"
+                      onClick={() => goToPage('order-detail', order.id, { returnTo: 'history' })}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          goToPage('order-detail', order.id, { returnTo: 'history' });
+                        }
+                      }}
+                      role="link"
+                      tabIndex={0}
+                    >
+                      <div className="history-shopee-items">
+                        {(() => {
+                          const visibleItems = order.items.slice(0, 2);
+                          const extraCount = Math.max(0, order.items.length - visibleItems.length);
+                          return (
+                            <>
+                              {visibleItems.map((item) => {
+                                const catalogProduct = products.find(
+                                  (product) => product.id === item.productId,
+                                );
+                                return (
+                                  <div className="history-shopee-item" key={item.productId}>
+                                    {catalogProduct?.image ? (
+                                      <img src={catalogProduct.image} alt={item.name} />
+                                    ) : (
+                                      <span className="history-item-placeholder">
+                                        <Package size={20} />
+                                      </span>
+                                    )}
+                                    <div className="history-shopee-item-info">
+                                      <strong>{item.name}</strong>
+                                      <small>
+                                        {item.quantity} pcs × {money(item.price)}
+                                      </small>
+                                    </div>
+                                    <strong className="history-shopee-item-price">
+                                      {money(item.price * item.quantity)}
+                                    </strong>
+                                  </div>
+                                );
+                              })}
+                              {extraCount > 0 && (
+                                <div className="order-summary-more">
+                                  <span>Lihat {extraCount} produk lainnya</span>
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
                     </div>
                     <div className="history-shopee-footer">
                       <div className="history-shopee-total">
-                        <span>Total Pesanan:</span>
+                        <span>
+                          Total Pesanan ({order.items.reduce((sum, item) => sum + item.quantity, 0)}{' '}
+                          barang):
+                        </span>
                         <strong>{money(order.total)}</strong>
                       </div>
                       <div className="history-shopee-actions">
@@ -4563,6 +4596,16 @@ function App() {
                                 >
                                   Edit produk
                                 </button>
+                                <button
+                                  type="button"
+                                  className="table-action-btn is-preview"
+                                  onClick={() => {
+                                    setPreviewMode('card');
+                                    setPreviewProduct(product);
+                                  }}
+                                >
+                                  <Eye size={13} /> Pratinjau
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -4800,7 +4843,11 @@ function App() {
                               <span className="table-category">{history.changeType}</span>
                             </td>
                             <td data-label="Perubahan">
-                              {history.stockBefore} → <strong>{history.stockAfter}</strong>
+                              <span className="stock-change-cell">
+                                <span>{history.stockBefore}</span>
+                                <span aria-hidden="true">→</span>
+                                <strong>{history.stockAfter}</strong>
+                              </span>
                             </td>
                             <td data-label="Keterangan">{history.note}</td>
                             <td data-label="Oleh">{history.userName}</td>
@@ -5322,6 +5369,143 @@ function App() {
       {/* ====================================================================
           5. Modal Dialog (Produk, Stok, Alamat, Pembatalan, Penolakan QRIS)
          ==================================================================== */}
+      {previewProduct && (
+        <div
+          className="overlay modal-overlay preview-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPreviewProduct(null);
+          }}
+        >
+          <section className="modal product-preview-modal" role="dialog" aria-modal="true">
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">PRATINJAU TAMPILAN PELANGGAN</p>
+                <h2>Pratinjau produk</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setPreviewProduct(null)}
+                aria-label="Tutup"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="preview-mode-tabs" role="tablist" aria-label="Mode pratinjau produk">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={previewMode === 'card'}
+                className={`history-tab-button ${previewMode === 'card' ? 'active' : ''}`}
+                onClick={() => setPreviewMode('card')}
+              >
+                Kartu Katalog
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={previewMode === 'detail'}
+                className={`history-tab-button ${previewMode === 'detail' ? 'active' : ''}`}
+                onClick={() => setPreviewMode('detail')}
+              >
+                Halaman Detail
+              </button>
+            </div>
+            {previewMode === 'card' ? (
+              <div className="preview-card-stage">
+                <article className="product-card">
+                  <div className="product-image-wrap">
+                    <div className="product-image-trigger">
+                      <img src={previewProduct.image} alt={previewProduct.name} />
+                    </div>
+                    <span
+                      className={`stock-tag ${
+                        previewProduct.stock > 0 && previewProduct.stock < 5 ? 'low' : ''
+                      } ${!previewProduct.isActive || previewProduct.stock === 0 ? 'unavailable' : ''}`}
+                    >
+                      {!previewProduct.isActive
+                        ? 'Tidak aktif'
+                        : previewProduct.stock === 0
+                          ? 'Stok Habis'
+                          : previewProduct.stock < 5
+                            ? `Menipis · Sisa ${previewProduct.stock}`
+                            : previewProduct.category}
+                    </span>
+                  </div>
+                  <div className="product-info">
+                    <p className="product-category">
+                      {previewProduct.category} <span>·</span> {previewProduct.unit}
+                    </p>
+                    <h3>{previewProduct.name}</h3>
+                    <p className="product-description">
+                      {previewProduct.description || 'Deskripsi belum tersedia.'}
+                    </p>
+                    <div className="product-footer">
+                      <div className="product-price-block">
+                        <strong>{money(previewProduct.price)}</strong>
+                        <small>Stok {previewProduct.stock}</small>
+                      </div>
+                      <div className="product-card-actions">
+                        <button
+                          type="button"
+                          className="cart-outline-button card-cart-button"
+                          disabled
+                          aria-label="Pratinjau tombol keranjang"
+                        >
+                          <ShoppingCart size={16} />
+                        </button>
+                        <button type="button" className="buy-now-button" disabled>
+                          Beli Sekarang
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              </div>
+            ) : (
+              <div className="product-detail-layout preview-detail-layout">
+                <div className="product-detail-image">
+                  <img src={previewProduct.image} alt={previewProduct.name} />
+                </div>
+                <div className="product-detail-content">
+                  <p className="eyebrow">
+                    {previewProduct.category} · {previewProduct.unit}
+                  </p>
+                  <h1>{previewProduct.name}</h1>
+                  <strong className="product-detail-price">{money(previewProduct.price)}</strong>
+                  <p className="product-detail-stock">
+                    {previewProduct.isActive
+                      ? `${previewProduct.stock} tersedia`
+                      : 'Produk sedang tidak tersedia'}
+                  </p>
+                  <div className="product-detail-description">
+                    <h2>Deskripsi produk</h2>
+                    <p>{previewProduct.description || 'Deskripsi belum tersedia.'}</p>
+                  </div>
+                  <div className="product-detail-actions">
+                    <button
+                      type="button"
+                      className="cart-outline-button product-detail-cart-btn"
+                      disabled
+                      aria-label="Pratinjau tombol keranjang"
+                    >
+                      <ShoppingCart size={20} />
+                    </button>
+                    <button type="button" className="checkout-button product-detail-buy-btn" disabled>
+                      {previewProduct.isActive
+                        ? previewProduct.stock < 1
+                          ? 'Stok habis'
+                          : 'Beli Sekarang'
+                        : 'Produk tidak aktif'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
       {addProductOpen && (
         <div
           className="overlay modal-overlay"
@@ -5417,9 +5601,41 @@ function App() {
                   placeholder="Jelaskan kualitas, manfaat, atau detail produk (10-500 karakter)"
                 />
               </label>
-              <button className="checkout-button" type="submit">
-                <Plus size={17} /> Simpan produk
-              </button>
+              <div className="product-modal-actions">
+                <button
+                  type="button"
+                  className="quiet-button product-preview-trigger"
+                  onClick={(event) => {
+                    const form = event.currentTarget.form;
+                    const formData = form ? new FormData(form) : null;
+                    setPreviewMode('card');
+                    setPreviewProduct({
+                      id: 'preview-new',
+                      name: String(formData?.get('name') ?? '').trim() || 'Nama produk baru',
+                      category:
+                        String(formData?.get('category') ?? '').trim() ||
+                        categoriesList[0]?.name ||
+                        'Sembako',
+                      price: Math.max(0, Number(formData?.get('price')) || 0),
+                      stock: Math.max(0, Math.floor(Number(formData?.get('stock')) || 0)),
+                      unit: String(formData?.get('unit') ?? '').trim() || 'pcs',
+                      image:
+                        newProductImageData ||
+                        String(formData?.get('image') ?? '').trim() ||
+                        productImages.rice,
+                      description:
+                        String(formData?.get('description') ?? '').trim() ||
+                        'Deskripsi produk akan ditampilkan di sini.',
+                      isActive: true,
+                    });
+                  }}
+                >
+                  <Eye size={16} /> Pratinjau
+                </button>
+                <button className="checkout-button" type="submit">
+                  <Plus size={17} /> Simpan produk
+                </button>
+              </div>
             </form>
           </section>
         </div>
@@ -5522,9 +5738,31 @@ function App() {
                 />
               </label>
               <small className="page-subtitle">Masukkan 10 sampai 500 karakter.</small>
-              <button className="checkout-button" type="submit">
-                Simpan perubahan produk
-              </button>
+              <div className="product-modal-actions">
+                <button
+                  type="button"
+                  className="quiet-button product-preview-trigger"
+                  onClick={() => {
+                    setPreviewMode('card');
+                    setPreviewProduct({
+                      ...editingProduct,
+                      name: editProductName.trim() || editingProduct.name,
+                      category: editProductCategory || editingProduct.category,
+                      price: Math.max(0, Number(editProductPrice) || 0),
+                      unit: editProductUnit.trim() || 'pcs',
+                      image: editProductImage.trim() || editingProduct.image,
+                      description:
+                        editProductDescription.trim() ||
+                        'Deskripsi produk akan ditampilkan di sini.',
+                    });
+                  }}
+                >
+                  <Eye size={16} /> Pratinjau
+                </button>
+                <button className="checkout-button" type="submit">
+                  Simpan perubahan produk
+                </button>
+              </div>
             </form>
           </section>
         </div>
@@ -6057,11 +6295,8 @@ function OrderSummaryCard({
   onCancel?: (order: Order) => void;
   onViewDetails: (order: Order) => void;
 }) {
-  const firstItem = order.items[0];
-  const extraCount = Math.max(0, order.items.length - 1);
-  const firstProduct = firstItem
-    ? products.find((product) => product.id === firstItem.productId)
-    : undefined;
+  const visibleItems = order.items.slice(0, 2);
+  const extraCount = Math.max(0, order.items.length - visibleItems.length);
   const totalQty = order.items.reduce((sum, item) => sum + item.quantity, 0);
   const awaitingQrisCustomer =
     !admin &&
@@ -6107,32 +6342,32 @@ function OrderSummaryCard({
           </span>
         </div>
         <div className="history-shopee-items">
-          {firstItem && (
-            <div className="history-shopee-item">
-              {firstProduct?.image ? (
-                <img src={firstProduct.image} alt={firstItem.name} />
-              ) : (
-                <span className="history-item-placeholder">
-                  <Package size={20} />
-                </span>
-              )}
-              <div className="history-shopee-item-info">
-                <strong>{firstItem.name}</strong>
-                <small>
-                  x{firstItem.quantity} pcs · {money(firstItem.price)}
-                </small>
+          {visibleItems.map((item) => {
+            const catalogProduct = products.find((product) => product.id === item.productId);
+            return (
+              <div className="history-shopee-item" key={item.productId}>
+                {catalogProduct?.image ? (
+                  <img src={catalogProduct.image} alt={item.name} />
+                ) : (
+                  <span className="history-item-placeholder">
+                    <Package size={20} />
+                  </span>
+                )}
+                <div className="history-shopee-item-info">
+                  <strong>{item.name}</strong>
+                  <small>
+                    {item.quantity} pcs × {money(item.price)}
+                  </small>
+                </div>
+                <strong className="history-shopee-item-price">
+                  {money(item.price * item.quantity)}
+                </strong>
               </div>
-              <strong className="history-shopee-item-price">
-                {money(firstItem.price * firstItem.quantity)}
-              </strong>
-            </div>
-          )}
+            );
+          })}
           {extraCount > 0 && (
             <div className="order-summary-more">
-              <span>
-                +{extraCount} produk lainnya ({totalQty} total barang)
-              </span>
-              <b>Lihat semua →</b>
+              <span>Lihat {extraCount} produk lainnya</span>
             </div>
           )}
         </div>
@@ -6140,7 +6375,7 @@ function OrderSummaryCard({
       <div className="history-shopee-footer order-summary-footer">
         <div className="history-shopee-total">
           <span>
-            Total ({order.payment}
+            Total Pesanan ({totalQty} barang · {order.payment}
             {order.paymentStatus ? ` · ${order.paymentStatus}` : ''}):
           </span>
           <strong>{money(order.total)}</strong>
