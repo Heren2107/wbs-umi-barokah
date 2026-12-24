@@ -8680,3 +8680,100 @@ p {
 .app-shell[data-theme='dark'] .preview-mode-tabs {
   border-bottom-color: #303d34;
 }
+
+/* --- Kartu Produk Inventaris Admin Khusus Mobile --- */
+.admin-product-mobile-list {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .desktop-inventory-only {
+    display: none;
+  }
+  .admin-product-mobile-list {
+    display: grid;
+    gap: 12px;
+  }
+  .admin-product-mobile-card {
+    padding: 15px;
+    border: 1px solid #e2e8de;
+    border-radius: 14px;
+    background: #fff;
+    display: grid;
+    gap: 14px;
+  }
+  .admin-product-mobile-head {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+  }
+  .admin-product-mobile-head img {
+    width: 52px;
+    height: 52px;
+    border-radius: 10px;
+    object-fit: cover;
+    background: #eff3ec;
+  }
+  .admin-product-mobile-title {
+    min-width: 0;
+  }
+  .admin-product-mobile-title strong {
+    display: block;
+    color: #203426;
+    font-size: 15px;
+    font-weight: 800;
+    line-height: 1.3;
+  }
+  .admin-product-mobile-title small {
+    display: block;
+    margin-top: 3px;
+    color: #7c897d;
+    font-size: 12.5px;
+  }
+  .admin-product-mobile-meta {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-items: end;
+  }
+  .admin-product-mobile-label {
+    display: block;
+    margin-bottom: 4px;
+    color: #7c897d;
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .admin-product-mobile-meta > div > strong {
+    color: #1f3326;
+    font-size: 16px;
+    font-weight: 800;
+  }
+  .admin-product-mobile-meta .stock-number {
+    font-size: 16px;
+    font-weight: 800;
+  }
+  .admin-product-mobile-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+  .admin-product-mobile-actions .table-action-btn {
+    min-height: 40px;
+    border-radius: 9px;
+    font-size: 12.5px;
+    justify-content: center;
+  }
+  .app-shell[data-theme='dark'] .admin-product-mobile-card {
+    background: #1c241f;
+    border-color: #303d34;
+  }
+  .app-shell[data-theme='dark'] .admin-product-mobile-title strong,
+  .app-shell[data-theme='dark'] .admin-product-mobile-meta > div > strong {
+    color: #e6efe4;
+  }
+  .app-shell[data-theme='dark'] .admin-product-mobile-title small,
+  .app-shell[data-theme='dark'] .admin-product-mobile-label {
+    color: #9cb0a0;
+  }
+}

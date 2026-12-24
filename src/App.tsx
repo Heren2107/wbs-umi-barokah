@@ -4510,7 +4510,7 @@ function App() {
                       ))}
                     </select>
                   </label>
-                  <div className="table-wrap">
+                  <div className="table-wrap desktop-inventory-only">
                     <table className="data-table inventory-table">
                       <thead>
                         <tr>
@@ -4612,6 +4612,94 @@ function App() {
                         ))}
                       </tbody>
                     </table>
+                  </div>
+                  <div className="admin-product-mobile-list">
+                    {adminVisibleProducts.map((product) => (
+                      <article className="admin-product-mobile-card" key={product.id}>
+                        <div className="admin-product-mobile-head">
+                          <img src={product.image} alt={product.name} />
+                          <div className="admin-product-mobile-title">
+                            <strong>{product.name}</strong>
+                            <small>
+                              {product.unit} · {product.category}
+                            </small>
+                          </div>
+                          <span
+                            className={`status-badge ${product.isActive ? 'done' : 'cancelled'}`}
+                          >
+                            <i />
+                            {product.isActive ? 'Aktif' : 'Nonaktif'}
+                          </span>
+                        </div>
+                        <div className="admin-product-mobile-meta">
+                          <div>
+                            <span className="admin-product-mobile-label">Harga</span>
+                            <strong>{money(product.price)}</strong>
+                          </div>
+                          <div>
+                            <span className="admin-product-mobile-label">Stok</span>
+                            <div className="stock-cell-wrap">
+                              <strong
+                                className={`stock-number ${product.stock < 5 ? 'warning' : ''}`}
+                              >
+                                {product.stock}
+                              </strong>
+                              {product.stock === 0 ? (
+                                <small className="stock-status-pill empty">Habis</small>
+                              ) : product.stock < 5 ? (
+                                <small className="stock-status-pill low">Menipis</small>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="admin-product-mobile-actions">
+                          <button
+                            type="button"
+                            className="table-action-btn is-stock"
+                            onClick={() => {
+                              setStockModalProduct(product);
+                              setStockMode('add');
+                              setStockAmount('1');
+                              setStockNote('');
+                            }}
+                          >
+                            Sesuaikan stok
+                          </button>
+                          <button
+                            type="button"
+                            className="table-action-btn is-edit"
+                            onClick={() => {
+                              setEditingProduct(product);
+                              setEditProductName(product.name);
+                              setEditProductCategory(product.category);
+                              setEditProductPrice(String(product.price));
+                              setEditProductUnit(product.unit);
+                              setEditProductImage(product.image);
+                              setEditProductDescription(product.description);
+                            }}
+                          >
+                            Edit produk
+                          </button>
+                          <button
+                            type="button"
+                            className="table-action-btn is-preview"
+                            onClick={() => {
+                              setPreviewMode('card');
+                              setPreviewProduct(product);
+                            }}
+                          >
+                            Pratinjau
+                          </button>
+                          <button
+                            type="button"
+                            className={`table-action-btn ${product.isActive ? 'is-danger' : 'is-stock'}`}
+                            onClick={() => toggleProductAvailability(product.id)}
+                          >
+                            {product.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                          </button>
+                        </div>
+                      </article>
+                    ))}
                   </div>
                 </div>
                 <div className="admin-block qris-settings">
